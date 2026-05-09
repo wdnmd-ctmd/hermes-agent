@@ -15224,10 +15224,14 @@ class GatewayRunner:
                 if _adapter:
                     _adapter_supports_edit = getattr(_adapter, "SUPPORTS_MESSAGE_EDITING", True)
                     _effective_cursor = _scfg.cursor if _adapter_supports_edit else ""
+                    _stream_metadata = dict(_thread_metadata or {})
                     _buffer_only = False
                     if source.platform == Platform.MATRIX:
                         _effective_cursor = ""
                         _buffer_only = True
+                    elif source.platform == Platform.WECOM:
+                        _effective_cursor = ""
+                        _stream_metadata["streaming_preview"] = True
                     # Fresh-final applies to Telegram only — other
                     # platforms either edit in place cheaply (Discord,
                     # Slack) or don't have the timestamp-on-edit
@@ -15250,7 +15254,7 @@ class GatewayRunner:
                         adapter=_adapter,
                         chat_id=source.chat_id,
                         config=_consumer_cfg,
-                        metadata=_thread_metadata,
+                        metadata=_stream_metadata or None,
                         initial_reply_to_id=event_message_id,
                     )
             except Exception as _sc_err:
@@ -15259,6 +15263,11 @@ class GatewayRunner:
         # Run the stream consumer task in the background
         stream_task = None
         if _stream_consumer:
+            if source.platform == Platform.WECOM:
+                try:
+                    await _stream_consumer.prime_placeholder()
+                except Exception as _prime_err:
+                    logger.debug("Proxy: could not prime WeCom placeholder: %s", _prime_err)
             stream_task = asyncio.create_task(_stream_consumer.run())
 
         # Send typing indicator
@@ -15436,6 +15445,19 @@ class GatewayRunner:
 
         from run_agent import AIAgent
         import queue
+
+        # Send an immediate visual feedback to the user so they know the
+        # message was received.  For WeCom, send_typing() opens an early
+        # empty streaming bubble that shows the animated "..." indicator;
+        # the stream consumer's prime_placeholder() will later reuse that
+        # same bubble for the actual streamed response.
+        if getattr(source.platform, "value", None) == "wecom":
+            _early_typing_adapter = self.adapters.get(source.platform)
+            if _early_typing_adapter:
+                try:
+                    await _early_typing_adapter.send_typing(source.chat_id)
+                except Exception:
+                    pass
 
         def _run_still_current() -> bool:
             if run_generation is None or not session_key:
@@ -15667,6 +15689,14 @@ class GatewayRunner:
             if source.platform in (Platform.FEISHU, Platform.MATTERMOST) and source.thread_id and event_message_id
             else None
         )
+        # Stream/progress metadata: WeCom needs the streaming_preview flag
+        # so the gateway treats tool progress as a shared stream bubble.
+        # Other platforms just need the standard thread metadata.
+        if source.platform == Platform.WECOM:
+            _progress_stream_metadata = dict(_progress_metadata or {})
+            _progress_stream_metadata["streaming_preview"] = True
+        else:
+            _progress_stream_metadata = _progress_metadata
 
         async def send_progress_messages():
             if not progress_queue:
@@ -15690,8 +15720,12 @@ class GatewayRunner:
             progress_lines = []      # Accumulated tool lines for the CURRENT editable bubble
             progress_msg_id = None   # ID of the current progress message to edit
             can_edit = True          # False once an edit fails (platform doesn't support it)
+            progress_uses_shared_stream = False
             _last_edit_ts = 0.0      # Throttle edits to avoid Telegram flood control
             _PROGRESS_EDIT_INTERVAL = 1.5  # Minimum seconds between edits
+            _progress_requires_finalize = (
+                getattr(adapter, "REQUIRES_EDIT_FINALIZE", False) is True
+            )
 
             _progress_len_fn = (
                 adapter.message_len_fn
@@ -15850,7 +15884,23 @@ class GatewayRunner:
                         # order. Mirrors GatewayStreamConsumer.on_segment_break
                         # on the content side. (Issue: tool + content
                         # linearization regression after PR #7885.)
+                        if (
+                            can_edit
+                            and progress_lines
+                            and progress_msg_id
+                            and not progress_uses_shared_stream
+                        ):
+                            try:
+                                await adapter.edit_message(
+                                    chat_id=source.chat_id,
+                                    message_id=progress_msg_id,
+                                    content="\n".join(progress_lines),
+                                    finalize=_progress_requires_finalize,
+                                )
+                            except Exception:
+                                pass
                         progress_msg_id = None
+                        progress_uses_shared_stream = False
                         progress_lines = []
                         last_progress_msg[0] = None
                         repeat_count[0] = 0
@@ -15882,9 +15932,29 @@ class GatewayRunner:
                     if not _run_still_current():
                         return
 
+                    if (
+                        can_edit
+                        and progress_msg_id is None
+                        and source.platform == Platform.WECOM
+                    ):
+                        _sc = stream_consumer_holder[0]
+                        _shared_id = getattr(_sc, "message_id", None) if _sc else None
+                        if _shared_id and not getattr(_sc, "final_response_sent", False):
+                            progress_msg_id = _shared_id
+                            progress_uses_shared_stream = True
+
                     if can_edit and progress_msg_id is not None:
                         # Try to edit the existing progress message
                         full_text = "\n".join(progress_lines)
+                        if progress_uses_shared_stream:
+                            # WeCom shared stream: prefix with the stream
+                            # consumer's accumulated response text so tool
+                            # progress appears BELOW the response — not
+                            # overwriting it.
+                            _sc = stream_consumer_holder[0]
+                            _resp_prefix = getattr(_sc, "_accumulated", "") if _sc else ""
+                            if _resp_prefix:
+                                full_text = _resp_prefix + "\n\n" + full_text
                         result = await _edit_progress_message(progress_msg_id, full_text)
                         if not result.success:
                             _err = (getattr(result, "error", "") or "").lower()
@@ -15909,11 +15979,12 @@ class GatewayRunner:
                                 _last_edit_ts = time.monotonic()
                             else:
                                 can_edit = False
+                                progress_uses_shared_stream = False
                             _flood_result = await adapter.send(
                                 chat_id=source.chat_id,
                                 content=msg,
                                 reply_to=_progress_reply_to,
-                                metadata=_progress_metadata,
+                                metadata=_progress_stream_metadata,
                             )
                             if (
                                 _cleanup_progress
@@ -15921,6 +15992,10 @@ class GatewayRunner:
                                 and getattr(_flood_result, "message_id", None)
                             ):
                                 _cleanup_msg_ids.append(str(_flood_result.message_id))
+                        elif progress_uses_shared_stream:
+                            _sc = stream_consumer_holder[0]
+                            if _sc is not None:
+                                _sc.note_external_edit(full_text)
                     else:
                         if can_edit:
                             # First tool: send all accumulated text as new message
@@ -15929,7 +16004,7 @@ class GatewayRunner:
                                 chat_id=source.chat_id,
                                 content=full_text,
                                 reply_to=_progress_reply_to,
-                                metadata=_progress_metadata,
+                                metadata=_progress_stream_metadata,
                             )
                         else:
                             # Editing unsupported: send just this line
@@ -15941,6 +16016,7 @@ class GatewayRunner:
                             )
                         if result.success and result.message_id:
                             progress_msg_id = result.message_id
+                            progress_uses_shared_stream = False
                             if _cleanup_progress:
                                 _cleanup_msg_ids.append(str(result.message_id))
 
@@ -15968,13 +16044,19 @@ class GatewayRunner:
                                 # the current progress bubble and start a fresh
                                 # one for any tool lines that arrived after.
                                 await _roll_progress_overflow_if_needed()
-                                if can_edit and progress_lines and progress_msg_id:
+                                if (
+                                    can_edit
+                                    and progress_lines
+                                    and progress_msg_id
+                                    and not progress_uses_shared_stream
+                                ):
                                     _pending_text = _progress_text(progress_lines)
                                     try:
                                         await _edit_progress_message(progress_msg_id, _pending_text)
                                     except Exception:
                                         pass
                                 progress_msg_id = None
+                                progress_uses_shared_stream = False
                                 progress_lines = []
                                 last_progress_msg[0] = None
                                 repeat_count[0] = 0
@@ -15986,7 +16068,12 @@ class GatewayRunner:
                     # Final edit with all remaining tools (only if editing works)
                     if can_edit and progress_lines and progress_msg_id:
                         await _roll_progress_overflow_if_needed()
-                    if can_edit and progress_lines and progress_msg_id:
+                    if (
+                        can_edit
+                        and progress_lines
+                        and progress_msg_id
+                        and not progress_uses_shared_stream
+                    ):
                         full_text = _progress_text(progress_lines)
                         try:
                             await _edit_progress_message(progress_msg_id, full_text)
@@ -16190,6 +16277,8 @@ class GatewayRunner:
                         if source.platform == Platform.MATRIX:
                             _effective_cursor = ""
                             _buffer_only = True
+                        elif source.platform == Platform.WECOM:
+                            _effective_cursor = ""
                         # Fresh-final applies to Telegram only — other
                         # platforms either edit in place cheaply or don't
                         # have the edit-timestamp-stays-stale problem.
@@ -16202,17 +16291,21 @@ class GatewayRunner:
                         _consumer_cfg = StreamConsumerConfig(
                             edit_interval=_scfg.edit_interval,
                             buffer_threshold=_scfg.buffer_threshold,
+                            min_chunk_chars=(12 if source.platform == Platform.WECOM else 1),
                             cursor=_effective_cursor,
                             buffer_only=_buffer_only,
                             fresh_final_after_seconds=_fresh_final_secs,
                             transport=_scfg.transport or "edit",
                             chat_type=getattr(source, "chat_type", "") or "",
                         )
+                        _stream_metadata = {"streaming_preview": True}
+                        if _progress_thread_id:
+                            _stream_metadata["thread_id"] = _progress_thread_id
                         _stream_consumer = GatewayStreamConsumer(
                             adapter=_adapter,
                             chat_id=source.chat_id,
                             config=_consumer_cfg,
-                            metadata=_status_thread_metadata,
+                            metadata=_stream_metadata if source.platform == Platform.WECOM else _status_thread_metadata,
                             on_new_message=(
                                 (lambda: progress_queue.put(("__reset__",)))
                                 if progress_queue is not None
@@ -16223,7 +16316,25 @@ class GatewayRunner:
                         if _want_stream_deltas:
                             def _stream_delta_cb(text: str) -> None:
                                 if _run_still_current():
+                                    if text is None and source.platform == Platform.WECOM:
+                                        # WeCom: suppress segment breaks so all
+                                        # content stays in one stream bubble.
+                                        # Paragraph separation is handled by
+                                        # _stream_needs_break in run_agent.py.
+                                        return
                                     _stream_consumer.on_delta(text)
+                        if _want_stream_deltas and source.platform == Platform.WECOM:
+                            try:
+                                _prime_future = asyncio.run_coroutine_threadsafe(
+                                    _stream_consumer.prime_placeholder(),
+                                    _loop_for_step,
+                                )
+                                _prime_future.result(timeout=2.0)
+                            except Exception as _prime_err:
+                                logger.debug(
+                                    "Could not prime WeCom placeholder: %s",
+                                    _prime_err,
+                                )
                         stream_consumer_holder[0] = _stream_consumer
                 except Exception as _sc_err:
                     logger.debug("Could not set up stream consumer: %s", _sc_err)
@@ -16232,6 +16343,10 @@ class GatewayRunner:
                 if not _run_still_current():
                     return
                 if _stream_consumer is not None:
+                    if source.platform == Platform.WECOM:
+                        # WeCom: never break the stream or create commentary
+                        # bubbles — all content stays in one stream reply.
+                        return
                     if already_streamed:
                         _stream_consumer.on_segment_break()
                     else:
@@ -17582,6 +17697,22 @@ class GatewayRunner:
         # final answer.  Suppressing delivery here leaves the user staring
         # at silence.  (#10xxx — "agent stops after web search")
         _sc = stream_consumer_holder[0]
+        if (
+            isinstance(response, dict)
+            and _sc
+            and getattr(_sc, "placeholder_active", False)
+            and not response.get("failed")
+        ):
+            _final = response.get("final_response") or ""
+            if _final and _final != "(empty)":
+                try:
+                    if await _sc.replace_placeholder(_final):
+                        response["already_sent"] = True
+                except Exception as _placeholder_err:
+                    logger.debug(
+                        "Could not replace WeCom placeholder preview: %s",
+                        _placeholder_err,
+                    )
         if isinstance(response, dict) and not response.get("failed"):
             _final = response.get("final_response") or ""
             _is_empty_sentinel = not _final or _final == "(empty)"
