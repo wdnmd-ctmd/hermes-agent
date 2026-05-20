@@ -31,7 +31,7 @@ import { usePageHeader } from "@/contexts/usePageHeader";
 import { useI18n } from "@/i18n";
 import { PluginSlot } from "@/plugins";
 import { ModelPickerDialog } from "@/components/ModelPickerDialog";
-import { Tabs, TabsList, TabsTrigger } from "@nous-research/ui/ui/components/tabs";
+import { TabsList, TabsTrigger } from "@nous-research/ui/ui/components/tabs";
 
 const VALID_TABS = new Set(["main-model", "auxiliary-tasks", "used-models"]);
 
@@ -47,19 +47,32 @@ const PERIODS = [
   { label: "90d", days: 90 },
 ] as const;
 
-const AUX_TASKS: readonly { key: string; label: string; hint: string }[] = [
-  { key: "vision", label: "Vision", hint: "Image analysis" },
-  { key: "web_extract", label: "Web Extract", hint: "Page summarization" },
-  { key: "compression", label: "Compression", hint: "Context compaction" },
-  { key: "skills_hub", label: "Skills Hub", hint: "Skill search" },
-  { key: "approval", label: "Approval", hint: "Smart auto-approve" },
-  { key: "mcp", label: "MCP", hint: "MCP tool routing" },
-  { key: "title_generation", label: "Title Gen", hint: "Session titles" },
-  { key: "triage_specifier", label: "Triage Specifier", hint: "Kanban spec fleshing" },
-  { key: "kanban_decomposer", label: "Kanban Decomposer", hint: "Task decomposition" },
-  { key: "profile_describer", label: "Profile Describer", hint: "Auto profile descriptions" },
-  { key: "curator", label: "Curator", hint: "Skill-usage review" },
-] as const;
+const AUX_TASK_METADATA: Record<string, { label: string; hint: string }> = {
+  vision: { label: "Vision", hint: "Image analysis" },
+  web_extract: { label: "Web Extract", hint: "Page summarization" },
+  compression: { label: "Compression", hint: "Context compaction" },
+  session_search: { label: "Session Search", hint: "Recall queries" },
+  skills_hub: { label: "Skills Hub", hint: "Skill search" },
+  approval: { label: "Approval", hint: "Smart auto-approve" },
+  mcp: { label: "MCP", hint: "MCP tool routing" },
+  title_generation: { label: "Title Gen", hint: "Session titles" },
+  triage_specifier: { label: "Triage Specifier", hint: "Kanban spec fleshing" },
+  kanban_decomposer: { label: "Kanban Decomposer", hint: "Task decomposition" },
+  profile_describer: { label: "Profile Describer", hint: "Auto profile descriptions" },
+  curator: { label: "Curator", hint: "Skill-usage review" },
+};
+
+function formatAuxTaskLabel(task: string): string {
+  return task.split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+}
+
+function getAuxTaskMetadata(task: string): { label: string; hint: string } {
+  return AUX_TASK_METADATA[task] ?? { label: formatAuxTaskLabel(task), hint: "Auxiliary model task" };
+}
+
+function fallbackEntryKey(entry: FallbackEntry): string {
+  return [entry.provider, entry.model, entry.base_url ?? "", entry.api_mode ?? ""].join("\u001f");
+}
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -169,11 +182,12 @@ function CapabilityBadges({
 /* ─── Per-card "Use as" menu ─── */
 
 function UseAsMenu({
-  provider, model, isMain, mainAuxTask, onAssigned,
+  provider, model, isMain, mainAuxTask, auxTasks, onAssigned,
 }: {
   provider: string; model: string;
   isMain: boolean;
   mainAuxTask: string | null;
+  auxTasks: AuxiliaryTaskAssignment[];
   onAssigned(): void;
 }) {
   const [open, setOpen] = useState(false);
@@ -221,13 +235,16 @@ function UseAsMenu({
             className="flex w-full items-center justify-between px-3 py-1.5 text-xs hover:bg-muted/50 disabled:opacity-40">
             <span>All auxiliary tasks</span>
           </button>
-          {AUX_TASKS.map((t) => (
-            <button key={t.key} type="button" onClick={() => assign("auxiliary", t.key)} disabled={busy}
-              className="flex w-full items-center justify-between px-3 py-1.5 text-xs hover:bg-muted/50 disabled:opacity-40">
-              <span>{t.label}</span>
-              {mainAuxTask === t.key && <span className="text-[9px] uppercase tracking-wider text-primary/80">current</span>}
-            </button>
-          ))}
+          {auxTasks.map((task) => {
+            const meta = getAuxTaskMetadata(task.task);
+            return (
+              <button key={task.task} type="button" onClick={() => assign("auxiliary", task.task)} disabled={busy}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-xs hover:bg-muted/50 disabled:opacity-40">
+                <span>{meta.label}</span>
+                {mainAuxTask === task.task && <span className="text-[9px] uppercase tracking-wider text-primary/80">current</span>}
+              </button>
+            );
+          })}
           {error && <div className="px-3 py-2 text-[10px] text-destructive border-t border-border/50">{error}</div>}
         </div>
       )}
@@ -281,7 +298,7 @@ function ModelCard({
                 <div className="text-[10px] text-muted-foreground">{t.models.sessions}</div>
               </div>
             ) : null}
-            <UseAsMenu provider={provider} model={entry.model} isMain={isMain} mainAuxTask={mainAuxTask} onAssigned={onAssigned} />
+            <UseAsMenu provider={provider} model={entry.model} isMain={isMain} mainAuxTask={mainAuxTask} auxTasks={aux} onAssigned={onAssigned} />
           </div>
         </div>
       </CardHeader>
@@ -321,21 +338,21 @@ function AuxiliaryTasksPanel({
   return (
     <>
       <div className="space-y-1 p-6 border border-border/50 rounded-lg bg-card/30">
-        {AUX_TASKS.map((t) => {
-          const cur = aux?.tasks.find((a) => a.task === t.key);
+        {(aux?.tasks ?? []).map((cur) => {
+          const meta = getAuxTaskMetadata(cur.task);
           const isAuto = !cur || cur.provider === "auto" || !cur.provider;
           return (
-            <div key={t.key} data-testid="auxiliary-task-item" className="flex items-center justify-between gap-3 px-3 py-1.5 border border-border/30 bg-card/50 hover:bg-muted/60 hover:border-border/60 transition-colors">
+            <div key={cur.task} data-testid="auxiliary-task-item" className="flex items-center justify-between gap-3 px-3 py-1.5 border border-border/30 bg-card/50 hover:bg-muted/60 hover:border-border/60 transition-colors">
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2">
-                  <span className="text-xs font-medium">{t.label}</span>
-                  <span className="text-[10px] text-muted-foreground/60">{t.hint}</span>
+                  <span className="text-xs font-medium">{meta.label}</span>
+                  <span className="text-[10px] text-muted-foreground/60">{meta.hint}</span>
                 </div>
                 <div className="text-[10px] font-mono text-muted-foreground truncate">
                   {isAuto ? "auto (use main model)" : `${cur?.provider} · ${cur?.model || "(provider default)"}`}
                 </div>
               </div>
-              <Button size="sm" outlined onClick={() => setPicker({ kind: "aux", task: t.key })} className="text-[10px] h-6">Change</Button>
+              <Button size="sm" outlined onClick={() => setPicker({ kind: "aux", task: cur.task })} className="text-[10px] h-6">Change</Button>
             </div>
           );
         })}
@@ -343,7 +360,7 @@ function AuxiliaryTasksPanel({
       {picker && picker.kind === "aux" && (
         <ModelPickerDialog
           key={`picker-${refreshKey}`} loader={api.getModelOptions} alwaysGlobal
-          title={`Set Auxiliary: ${AUX_TASKS.find((t) => t.key === picker.task)?.label ?? picker.task}`}
+          title={`Set Auxiliary: ${getAuxTaskMetadata(picker.task).label}`}
           onApply={async ({ provider, model }) => {
             await api.setModelAssignment({ scope: "auxiliary", task: picker.task, provider, model });
             onSaved();
@@ -388,8 +405,22 @@ export default function ModelsPage() {
   const [pickerFallback, setPickerFallback] = useState<PickerTarget | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     setFallbackLoading(true);
-    api.getConfiguredModels().then((cfg) => { fallbacksRef.current = cfg.fallbacks; setFallbacks(cfg.fallbacks); }).catch((e) => { setFallbackError(e instanceof Error ? e.message : String(e)); }).finally(() => setFallbackLoading(false));
+    api.getConfiguredModels()
+      .then((cfg) => {
+        if (cancelled) return;
+        fallbacksRef.current = cfg.fallbacks;
+        setFallbacks(cfg.fallbacks);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setFallbackError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setFallbackLoading(false);
+      });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -415,7 +446,9 @@ export default function ModelsPage() {
     setFallbackBusy(true);
     setFallbackError(null);
     try {
-      await api.setFallbackChain(next);
+      const saved = await api.setFallbackChain(next);
+      fallbacksRef.current = saved.fallbacks;
+      setFallbacks(saved.fallbacks);
       setSaveKey((k) => k + 1);
       return true;
     } catch (e) {
@@ -486,25 +519,22 @@ export default function ModelsPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  const selectedTab = activeTab;
+  const switchTab = (tab: string) => {
+    if (VALID_TABS.has(tab)) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set("tab", tab);
+      setSearchParams(nextParams, { replace: true });
+      setActiveTab(tab);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-6">
       <PluginSlot name="models:top" />
 
       {/* Tabbed content */}
-      <Tabs key={activeTab} defaultValue={activeTab}>
-        {(currentTab, setCurrentTab) => {
-          const selectedTab = VALID_TABS.has(activeTab) ? activeTab : currentTab;
-          const switchTab = (tab: string) => {
-            if (VALID_TABS.has(tab)) {
-              const nextParams = new URLSearchParams(searchParams);
-              nextParams.set("tab", tab);
-              setSearchParams(nextParams, { replace: true });
-              setCurrentTab(tab);
-              setActiveTab(tab);
-            }
-          };
-          return (
-          <>
+      <div className="flex flex-col gap-4" data-testid="models-tabs">
             <TabsList className="mb-2">
               <TabsTrigger value="main-model" active={selectedTab === "main-model"} onClick={() => switchTab("main-model")} data-testid="models-settings-main-tab">Main Model</TabsTrigger>
               <TabsTrigger value="auxiliary-tasks" active={selectedTab === "auxiliary-tasks"} onClick={() => switchTab("auxiliary-tasks")} data-testid="models-settings-aux-tab">Auxiliary Tasks</TabsTrigger>
@@ -575,7 +605,7 @@ export default function ModelsPage() {
                     {!fallbackLoading && fallbacks.length > 0 && (
                       <div className="space-y-1">
                         {fallbacks.map((fb, idx) => (
-                          <div key={idx} className="flex items-center gap-2 bg-muted/30 border border-border/50 px-3 py-2 rounded" data-testid={`fallback-item-${idx}`}>
+                          <div key={fallbackEntryKey(fb)} className="flex items-center gap-2 bg-muted/30 border border-border/50 px-3 py-2 rounded" data-testid={`fallback-item-${idx}`}>
                             <span className="text-xs text-muted-foreground/50 w-6 font-mono">{idx + 1}</span>
                             <span className="text-xs font-mono flex-1 truncate">{fb.provider} · {fb.model}</span>
                             <div className="flex items-center gap-1">
@@ -676,10 +706,7 @@ export default function ModelsPage() {
                 )}
               </div>
             )}
-          </>
-          );
-        }}
-      </Tabs>
+          </div>
 
       <PluginSlot name="models:bottom" />
     </div>

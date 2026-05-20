@@ -2,9 +2,9 @@
 
 New structure:
 - Single outer Tab level with 3 tabs:
-  - Main Model: Main Model card + Stats card + Fallback Chain card (below)
+  - Main Model: Main Model card + Fallback Chain card
   - Auxiliary Tasks: Inline panel (no modal)
-  - Used Models: Analytics grid with period controls
+  - Used Models: Stats card + analytics grid with period controls
 """
 from __future__ import annotations
 

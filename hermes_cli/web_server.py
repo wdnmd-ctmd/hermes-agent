@@ -54,7 +54,7 @@ try:
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
     from fastapi.staticfiles import StaticFiles
-    from pydantic import BaseModel, field_validator
+    from pydantic import BaseModel, ValidationInfo, field_validator
 except ImportError:
     # First try lazy-installing the dashboard extras. Only the user actually
     # running `hermes dashboard` needs fastapi+uvicorn; lazy install keeps
@@ -66,7 +66,7 @@ except ImportError:
         from fastapi.middleware.cors import CORSMiddleware
         from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
         from fastapi.staticfiles import StaticFiles
-        from pydantic import BaseModel, field_validator
+        from pydantic import BaseModel, ValidationInfo, field_validator
     except Exception:
         raise SystemExit(
             "Web UI requires fastapi and uvicorn.\n"
@@ -484,17 +484,24 @@ class FallbackProviderEntry(BaseModel):
 
     @field_validator("provider", "model", mode="before")
     @classmethod
-    def _trim_required(cls, value: Any) -> str:
-        value = str(value or "").strip()
-        if not value:
-            raise ValueError("fallback provider and model are required")
-        return value
+    def _trim_required(cls, value: Any, info: ValidationInfo) -> str:
+        if value is None:
+            raise ValueError(f"fallback {info.field_name} is required")
+        if not isinstance(value, str):
+            raise ValueError(f"fallback {info.field_name} must be a string")
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError(f"fallback {info.field_name} is required")
+        return trimmed
 
     @field_validator("base_url", "api_mode", mode="before")
     @classmethod
     def _trim_optional(cls, value: Any) -> Optional[str]:
-        value = str(value or "").strip()
-        return value or None
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("fallback optional fields must be strings")
+        return value.strip() or None
 
 
 class FallbackProvidersUpdate(BaseModel):
@@ -1167,10 +1174,10 @@ async def set_model_assignment(body: ModelAssignment):
 def get_model_fallbacks():
     """Return the configured fallback provider chain."""
     try:
-        from hermes_cli.fallback_cmd import _read_chain
+        from hermes_cli.fallback_cmd import read_chain
 
         cfg = load_config()
-        return {"fallbacks": _read_chain(cfg)}
+        return {"fallbacks": read_chain(cfg)}
     except Exception:
         _log.exception("GET /api/model/fallbacks failed")
         raise HTTPException(status_code=500, detail="Failed to read fallback providers")
@@ -1182,10 +1189,10 @@ def set_model_fallbacks(body: FallbackProvidersUpdate):
     cleaned = [entry.model_dump(exclude_none=True) for entry in body.fallbacks]
 
     try:
-        from hermes_cli.fallback_cmd import _write_chain
+        from hermes_cli.fallback_cmd import write_chain
 
         cfg = load_config()
-        _write_chain(cfg, cleaned)
+        write_chain(cfg, cleaned)
         save_config(cfg)
         return {"ok": True, "fallbacks": cleaned}
     except HTTPException:
