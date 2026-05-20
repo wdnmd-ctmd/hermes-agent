@@ -54,7 +54,7 @@ try:
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
     from fastapi.staticfiles import StaticFiles
-    from pydantic import BaseModel
+    from pydantic import BaseModel, field_validator
 except ImportError:
     # First try lazy-installing the dashboard extras. Only the user actually
     # running `hermes dashboard` needs fastapi+uvicorn; lazy install keeps
@@ -66,7 +66,7 @@ except ImportError:
         from fastapi.middleware.cors import CORSMiddleware
         from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
         from fastapi.staticfiles import StaticFiles
-        from pydantic import BaseModel
+        from pydantic import BaseModel, field_validator
     except Exception:
         raise SystemExit(
             "Web UI requires fastapi and uvicorn.\n"
@@ -474,10 +474,33 @@ class ModelAssignment(BaseModel):
     task: str = ""
 
 
+class FallbackProviderEntry(BaseModel):
+    """Single fallback provider entry persisted to config.yaml."""
+
+    provider: str
+    model: str
+    base_url: Optional[str] = None
+    api_mode: Optional[str] = None
+
+    @field_validator("provider", "model", mode="before")
+    @classmethod
+    def _trim_required(cls, value: Any) -> str:
+        value = str(value or "").strip()
+        if not value:
+            raise ValueError("fallback provider and model are required")
+        return value
+
+    @field_validator("base_url", "api_mode", mode="before")
+    @classmethod
+    def _trim_optional(cls, value: Any) -> Optional[str]:
+        value = str(value or "").strip()
+        return value or None
+
+
 class FallbackProvidersUpdate(BaseModel):
     """Payload for PUT /api/model/fallbacks."""
 
-    fallbacks: List[Dict[str, Any]]
+    fallbacks: List[FallbackProviderEntry]
 
 
 _GATEWAY_HEALTH_URL = os.getenv("GATEWAY_HEALTH_URL")
@@ -1156,20 +1179,7 @@ def get_model_fallbacks():
 @app.put("/api/model/fallbacks")
 def set_model_fallbacks(body: FallbackProvidersUpdate):
     """Persist fallback providers in config.yaml order."""
-    cleaned: List[Dict[str, Any]] = []
-    for entry in body.fallbacks:
-        if not isinstance(entry, dict):
-            raise HTTPException(status_code=400, detail="each fallback entry must be an object")
-        provider = str(entry.get("provider") or "").strip()
-        model = str(entry.get("model") or "").strip()
-        if not provider or not model:
-            raise HTTPException(status_code=400, detail="fallback provider and model are required")
-        item: Dict[str, Any] = {"provider": provider, "model": model}
-        for key in ("base_url", "api_mode"):
-            value = str(entry.get(key) or "").strip()
-            if value:
-                item[key] = value
-        cleaned.append(item)
+    cleaned = [entry.model_dump(exclude_none=True) for entry in body.fallbacks]
 
     try:
         from hermes_cli.fallback_cmd import _write_chain

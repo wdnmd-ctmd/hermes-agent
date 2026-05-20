@@ -21,6 +21,16 @@ async def _goto(page: Page) -> None:
     await expect(page.get_by_test_id("fallback-chain-card")).to_be_visible(timeout=10000)
 
 
+async def _click_and_wait_fallback_put(page: Page, locator) -> None:
+    async with page.expect_response(
+        lambda response: "/api/model/fallbacks" in response.url
+        and response.request.method == "PUT"
+    ) as response_info:
+        await locator.click()
+    response = await response_info.value
+    assert response.ok, f"fallback save failed with HTTP {response.status}"
+
+
 async def _get_model_options(page: Page) -> dict:
     return await page.evaluate("""async () => {
         const token = window.__HERMES_SESSION_TOKEN__;
@@ -95,7 +105,6 @@ async def _add_via_picker(page: Page, provider_name: str, model_name: str) -> No
     except Exception as exc:
         raise AssertionError(f"Provider '{provider_name}' not found in picker") from exc
     await provider.first.click(timeout=2000)
-    await page.wait_for_timeout(300)
 
     model_loc = picker.get_by_text(model_name, exact=True)
     if await model_loc.count() > 0:
@@ -104,18 +113,23 @@ async def _add_via_picker(page: Page, provider_name: str, model_name: str) -> No
         search = picker.locator("input[placeholder*='Filter']")
         if await search.count() > 0:
             await search.fill(model_name)
-            await page.wait_for_timeout(500)
             model_loc = picker.get_by_text(model_name, exact=True)
             if await model_loc.count() > 0:
                 await model_loc.first.click(timeout=2000)
 
     confirm = picker.get_by_role("button", name="Save", exact=True)
     assert await confirm.is_enabled(), f"Model '{model_name}' could not be selected in picker"
-    await confirm.click(timeout=2000)
+    async with page.expect_response(
+        lambda response: "/api/model/fallbacks" in response.url
+        and response.request.method == "PUT"
+    ) as response_info:
+        await confirm.click(timeout=2000)
+    response = await response_info.value
+    assert response.ok, f"fallback save failed with HTTP {response.status}"
     await expect(picker).not_to_be_visible(timeout=5000)
 
 
-async def _put_invalid(page: Page, fallbacks: list[dict]) -> dict:
+async def _put_invalid(page: Page, fallbacks: list[object]) -> dict:
     return await page.evaluate("""async (fb) => {
         const token = window.__HERMES_SESSION_TOKEN__;
         const r = await fetch('/api/model/fallbacks', {
@@ -153,12 +167,7 @@ class TestLayout:
     async def test_add_opens_picker(self, page: Page):
         await _goto(page)
         await page.locator("[data-testid='fallback-add-button']").click()
-        await page.wait_for_timeout(500)
-        picker = page.locator("[data-testid='model-picker-dialog']")
-        visible = await picker.count() > 0
-        if not visible:
-            visible = await page.locator("text=Add Fallback Provider").count() > 0
-        assert visible, "Picker should open after clicking Add"
+        await expect(page.get_by_role("dialog", name="Add Fallback Provider")).to_be_visible(timeout=5000)
 
     @pytest.mark.asyncio
     async def test_move_buttons_visible_with_multiple_items(self, page: Page):
@@ -243,7 +252,6 @@ class TestAdd:
             pytest.skip(f"Provider '{p['slug']}' has no models")
         model = p["models"][0]
         await _add_via_picker(page, p.get("name") or p["slug"], model)
-        await page.wait_for_timeout(2000)
         config = _parse_yaml(await _get_raw_yaml(page))
         fallbacks = config.get("fallback_providers", [])
         assert len(fallbacks) >= 1, "Add via picker should auto-save"
@@ -280,8 +288,7 @@ class TestAdd:
         if count < 2:
             pytest.skip("Could not add enough providers via picker")
         last_idx = count - 1
-        await page.locator(f"[data-testid='fallback-move-up-{last_idx}']").click()
-        await page.wait_for_timeout(1000)
+        await _click_and_wait_fallback_put(page, page.locator(f"[data-testid='fallback-move-up-{last_idx}']"))
         ui = await _ui_order(page)
         config = _parse_yaml(await _get_raw_yaml(page))
         fallbacks = config["fallback_providers"]
@@ -335,8 +342,7 @@ class TestRemove:
             {"provider": "prov-b", "model": "model-b"},
         ])
         await _goto(page)
-        await page.locator("[data-testid='fallback-remove-0']").click()
-        await page.wait_for_timeout(2000)
+        await _click_and_wait_fallback_put(page, page.locator("[data-testid='fallback-remove-0']"))
         config = _parse_yaml(await _get_raw_yaml(page))
         fallbacks = config.get("fallback_providers", [])
         assert len(fallbacks) == 1
@@ -350,8 +356,7 @@ class TestRemove:
             {"provider": "keep-c", "model": "mc"},
         ])
         await _goto(page)
-        await page.locator("[data-testid='fallback-remove-1']").click()
-        await page.wait_for_timeout(1500)
+        await _click_and_wait_fallback_put(page, page.locator("[data-testid='fallback-remove-1']"))
         config = _parse_yaml(await _get_raw_yaml(page))
         fallbacks = config["fallback_providers"]
         assert len(fallbacks) == 2
@@ -372,8 +377,7 @@ class TestReorder:
             {"provider": "third", "model": "mc"},
         ])
         await _goto(page)
-        await page.locator("[data-testid='fallback-move-up-1']").click()
-        await page.wait_for_timeout(500)
+        await _click_and_wait_fallback_put(page, page.locator("[data-testid='fallback-move-up-1']"))
         order = await _ui_order(page)
         assert order[0] == "second · mb"
         assert order[1] == "first · ma"
@@ -386,8 +390,7 @@ class TestReorder:
             {"provider": "third", "model": "mc"},
         ])
         await _goto(page)
-        await page.locator("[data-testid='fallback-move-down-0']").click()
-        await page.wait_for_timeout(500)
+        await _click_and_wait_fallback_put(page, page.locator("[data-testid='fallback-move-down-0']"))
         order = await _ui_order(page)
         assert order[0] == "second · mb"
         assert order[1] == "first · ma"
@@ -400,8 +403,7 @@ class TestReorder:
             {"provider": "third", "model": "mc"},
         ])
         await _goto(page)
-        await page.locator("[data-testid='fallback-move-up-2']").click()
-        await page.wait_for_timeout(1000)
+        await _click_and_wait_fallback_put(page, page.locator("[data-testid='fallback-move-up-2']"))
         config = _parse_yaml(await _get_raw_yaml(page))
         fallbacks = config["fallback_providers"]
         assert fallbacks[0]["provider"] == "first"
@@ -418,11 +420,9 @@ class TestReorder:
         ])
         await _goto(page)
         for idx in range(3, 0, -1):
-            await page.locator(f"[data-testid='fallback-move-up-{idx}']").click()
-            await page.wait_for_timeout(300)
+            await _click_and_wait_fallback_put(page, page.locator(f"[data-testid='fallback-move-up-{idx}']"))
         order = await _ui_order(page)
         assert order[0] == "d · md"
-        await page.wait_for_timeout(1000)
         config = _parse_yaml(await _get_raw_yaml(page))
         assert config["fallback_providers"][0]["provider"] == "d"
         assert config["fallback_providers"][-1]["provider"] == "c"
@@ -435,8 +435,7 @@ class TestReorder:
             {"provider": "match-c", "model": "mc"},
         ])
         await _goto(page)
-        await page.locator("[data-testid='fallback-move-up-2']").click()
-        await page.wait_for_timeout(1000)
+        await _click_and_wait_fallback_put(page, page.locator("[data-testid='fallback-move-up-2']"))
         ui = await _ui_order(page)
         config = _parse_yaml(await _get_raw_yaml(page))
         for i, fb in enumerate(config["fallback_providers"]):
@@ -452,19 +451,24 @@ class TestValidation:
     @pytest.mark.asyncio
     async def test_empty_provider_rejected(self, page: Page):
         r = await _put_invalid(page, [{"provider": "", "model": "some-model"}])
-        assert r["status"] == 400
+        assert r["status"] == 422
         assert "detail" in r["body"]
 
     @pytest.mark.asyncio
     async def test_empty_model_rejected(self, page: Page):
         r = await _put_invalid(page, [{"provider": "some-provider", "model": ""}])
-        assert r["status"] == 400
+        assert r["status"] == 422
         assert "detail" in r["body"]
 
     @pytest.mark.asyncio
     async def test_whitespace_provider_rejected(self, page: Page):
         r = await _put_invalid(page, [{"provider": "   ", "model": "some-model"}])
-        assert r["status"] == 400
+        assert r["status"] == 422
+
+    @pytest.mark.asyncio
+    async def test_non_object_entry_rejected(self, page: Page):
+        r = await _put_invalid(page, [1])
+        assert r["status"] == 422
 
 
 # ─── Busy state ─────────────────────────────────────────────────────────────
@@ -494,16 +498,9 @@ class TestBusyState:
         # Click move up (fires async save — does NOT await the PUT response)
         await page.locator("[data-testid='fallback-move-up-1']").click()
 
-        # Give React one tick to set fallbackBusy=true
-        await page.wait_for_timeout(100)
-
-        # All action buttons must be disabled while the save is in flight
-        assert await page.locator("[data-testid='fallback-move-up-1']").is_disabled(), \
-            "Move up should be disabled while saving"
-        assert await page.locator("[data-testid='fallback-move-down-0']").is_disabled(), \
-            "Move down should be disabled while saving"
-        assert await page.locator("[data-testid='fallback-remove-0']").is_disabled(), \
-            "Remove should be disabled while saving"
+        await expect(page.locator("[data-testid='fallback-move-up-1']")).to_be_disabled()
+        await expect(page.locator("[data-testid='fallback-move-down-0']")).to_be_disabled()
+        await expect(page.locator("[data-testid='fallback-remove-0']")).to_be_disabled()
 
         # Unregister the slow route so teardown can proceed quickly
         await page.unroute("**/api/model/fallbacks")
@@ -519,8 +516,7 @@ class TestBusyState:
         await _goto(page)
 
         # Trigger a reorder (save round-trip)
-        await page.locator("[data-testid='fallback-move-down-0']").click()
-        await page.wait_for_timeout(1500)
+        await _click_and_wait_fallback_put(page, page.locator("[data-testid='fallback-move-down-0']"))
 
         # Verify api_mode is preserved in config
         config = _parse_yaml(await _get_raw_yaml(page))
@@ -541,8 +537,10 @@ class TestPersistence:
         await _save_api(page, [{"provider": "persistent", "model": "test-model"}])
         config = _parse_yaml(await _get_raw_yaml(page))
         assert any(fb["provider"] == "persistent" for fb in config.get("fallback_providers", []))
+        await _goto(page)
         await page.reload()
-        await page.wait_for_timeout(2000)
+        await expect(page.get_by_test_id("fallback-chain-card")).to_be_visible(timeout=10000)
+        await expect(page.get_by_test_id("fallback-item-0")).to_be_visible(timeout=10000)
         config = _parse_yaml(await _get_raw_yaml(page))
         assert any(fb["provider"] == "persistent" for fb in config.get("fallback_providers", []))
 
@@ -555,11 +553,10 @@ class TestPersistence:
         ])
         await _goto(page)
         for idx in range(2, 0, -1):
-            await page.locator(f"[data-testid='fallback-move-up-{idx}']").click()
-            await page.wait_for_timeout(300)
-        await page.wait_for_timeout(1000)
+            await _click_and_wait_fallback_put(page, page.locator(f"[data-testid='fallback-move-up-{idx}']"))
         await page.reload()
-        await page.wait_for_timeout(2000)
+        await expect(page.get_by_test_id("fallback-chain-card")).to_be_visible(timeout=10000)
+        await expect(page.get_by_test_id("fallback-item-0")).to_be_visible(timeout=10000)
         order = await _ui_order(page)
         assert order[0] == "persist-c · mc"
         assert order[1] == "persist-a · ma"

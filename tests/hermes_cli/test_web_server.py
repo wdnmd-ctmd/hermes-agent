@@ -235,7 +235,7 @@ class TestWebServerEndpoints:
             "/api/model/fallbacks",
             json={"fallbacks": [{"provider": "openrouter", "model": ""}]},
         )
-        assert resp.status_code == 400
+        assert resp.status_code == 422
 
     def test_get_env_vars(self):
         resp = self.client.get("/api/env")

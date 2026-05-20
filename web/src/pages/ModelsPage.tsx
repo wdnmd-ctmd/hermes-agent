@@ -325,7 +325,7 @@ function AuxiliaryTasksPanel({
           const cur = aux?.tasks.find((a) => a.task === t.key);
           const isAuto = !cur || cur.provider === "auto" || !cur.provider;
           return (
-            <div key={t.key} data-testid="auxiliary-task-item" className="flex items-center justify-between gap-3 px-3 py-1.5 border border-border/30 bg-card/50 hover:bg-muted/60 hover:border-border/60 transition-colors cursor-pointer">
+            <div key={t.key} data-testid="auxiliary-task-item" className="flex items-center justify-between gap-3 px-3 py-1.5 border border-border/30 bg-card/50 hover:bg-muted/60 hover:border-border/60 transition-colors">
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2">
                   <span className="text-xs font-medium">{t.label}</span>
@@ -358,7 +358,7 @@ function AuxiliaryTasksPanel({
 /* ─── Page ─── */
 
 export default function ModelsPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const defaultTab = getTabFromQuery(searchParams);
   const [activeTab, setActiveTab] = useState(defaultTab);
 
@@ -383,6 +383,7 @@ export default function ModelsPage() {
   const fallbacksRef = useRef<FallbackEntry[]>([]);
   const [fallbackLoading, setFallbackLoading] = useState(false);
   const [fallbackBusy, setFallbackBusy] = useState(false);
+  const fallbackBusyRef = useRef(false);
   const [fallbackError, setFallbackError] = useState<string | null>(null);
   const [pickerFallback, setPickerFallback] = useState<PickerTarget | null>(null);
 
@@ -406,54 +407,51 @@ export default function ModelsPage() {
     onAssigned();
   };
 
+  const saveFallbackChain = async (next: FallbackEntry[], prev: FallbackEntry[]) => {
+    if (fallbackBusyRef.current) return false;
+    fallbackBusyRef.current = true;
+    fallbacksRef.current = next;
+    setFallbacks(next);
+    setFallbackBusy(true);
+    setFallbackError(null);
+    try {
+      await api.setFallbackChain(next);
+      setSaveKey((k) => k + 1);
+      return true;
+    } catch (e) {
+      fallbacksRef.current = prev;
+      setFallbacks(prev);
+      setFallbackError(e instanceof Error ? e.message : String(e));
+      return false;
+    } finally {
+      fallbackBusyRef.current = false;
+      setFallbackBusy(false);
+    }
+  };
+
   const moveFallback = async (from: number, to: number) => {
+    if (fallbackBusyRef.current) return;
     const prev = fallbacksRef.current;
     const next = [...prev];
     const [item] = next.splice(from, 1);
     if (!item) return;
     next.splice(to, 0, item);
-    fallbacksRef.current = next;
-    setFallbacks(next);
-    setFallbackBusy(true); setFallbackError(null);
-    try { await api.setFallbackChain(next); setSaveKey((k) => k + 1); }
-    catch (e) {
-      // Rollback optimistic update on failure
-      fallbacksRef.current = prev;
-      setFallbacks(prev);
-      setFallbackError(e instanceof Error ? e.message : String(e));
-    }
-    finally { setFallbackBusy(false); }
+    await saveFallbackChain(next, prev);
   };
 
   const addFallback = async ({ provider, model }: { provider: string; model: string }) => {
+    if (fallbackBusyRef.current) return;
     const prev = fallbacksRef.current;
     const next = [...prev, { provider, model }];
-    fallbacksRef.current = next;
-    setFallbacks(next);
-    setPickerFallback(null);
-    setFallbackBusy(true); setFallbackError(null);
-    try { await api.setFallbackChain(next); setSaveKey((k) => k + 1); }
-    catch (e) {
-      fallbacksRef.current = prev;
-      setFallbacks(prev);
-      setFallbackError(e instanceof Error ? e.message : String(e));
-    }
-    finally { setFallbackBusy(false); }
+    const saved = await saveFallbackChain(next, prev);
+    if (saved) setPickerFallback(null);
   };
 
   const removeFallback = async (idx: number) => {
+    if (fallbackBusyRef.current) return;
     const prev = fallbacksRef.current;
     const next = prev.filter((_, i) => i !== idx);
-    fallbacksRef.current = next;
-    setFallbacks(next);
-    setFallbackBusy(true); setFallbackError(null);
-    try { await api.setFallbackChain(next); setSaveKey((k) => k + 1); }
-    catch (e) {
-      fallbacksRef.current = prev;
-      setFallbacks(prev);
-      setFallbackError(e instanceof Error ? e.message : String(e));
-    }
-    finally { setFallbackBusy(false); }
+    await saveFallbackChain(next, prev);
   };
 
   const load = useCallback(() => {
@@ -470,6 +468,11 @@ export default function ModelsPage() {
   }, []);
 
   useLayoutEffect(() => {
+    if (activeTab !== "used-models") {
+      setAfterTitle(null);
+      setEnd(null);
+      return () => { setAfterTitle(null); setEnd(null); };
+    }
     const periodLabel = PERIODS.find((p) => p.days === days)?.label ?? `${days}d`;
     setAfterTitle(
       <span className="flex items-center gap-2">
@@ -477,20 +480,9 @@ export default function ModelsPage() {
         <Badge tone="secondary" className="text-[10px]">{periodLabel}</Badge>
       </span>,
     );
-    setEnd(
-      <div className="flex w-full min-w-0 flex-wrap items-center justify-start gap-2 sm:justify-end sm:gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {PERIODS.map((p) => (
-            <Button key={p.label} type="button" size="sm" outlined={days !== p.days} onClick={() => setDays(p.days)}>{p.label}</Button>
-          ))}
-        </div>
-        <Button type="button" size="sm" outlined onClick={load} disabled={loading} prefix={loading ? <Spinner /> : <RefreshCw />}>
-          {t.common.refresh}
-        </Button>
-      </div>,
-    );
+    setEnd(null);
     return () => { setAfterTitle(null); setEnd(null); };
-  }, [days, loading, load, setAfterTitle, setEnd, t.common.refresh]);
+  }, [activeTab, days, loading, load, setAfterTitle, setEnd, t.common.refresh]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -499,11 +491,14 @@ export default function ModelsPage() {
       <PluginSlot name="models:top" />
 
       {/* Tabbed content */}
-      <Tabs defaultValue={activeTab}>
+      <Tabs key={activeTab} defaultValue={activeTab}>
         {(currentTab, setCurrentTab) => {
           const selectedTab = VALID_TABS.has(activeTab) ? activeTab : currentTab;
           const switchTab = (tab: string) => {
             if (VALID_TABS.has(tab)) {
+              const nextParams = new URLSearchParams(searchParams);
+              nextParams.set("tab", tab);
+              setSearchParams(nextParams, { replace: true });
               setCurrentTab(tab);
               setActiveTab(tab);
             }
@@ -605,7 +600,7 @@ export default function ModelsPage() {
                     {pickerFallback && (
                       <ModelPickerDialog
                         key={`picker-fallback-${saveKey}`} loader={api.getModelOptions} alwaysGlobal confirmLabel="Save" title="Add Fallback Provider"
-                        onApply={async ({ provider, model }) => { addFallback({ provider, model }); }}
+                        onApply={async ({ provider, model }) => { await addFallback({ provider, model }); }}
                         onClose={() => setPickerFallback(null)}
                       />
                     )}
