@@ -334,7 +334,10 @@ class SessionDB:
     # ── Embedding config ──
 
     def _try_load_embedding_config(self):
-        """Load embedding endpoint config from config.yaml."""
+        """Load embedding endpoint config from config.yaml.
+
+        Embedding is **disabled by default** (opt-in). Users must set
+        `embedding.enabled: true` in config.yaml to enable it."""
         try:
             import yaml
             from pathlib import Path as _Path
@@ -351,6 +354,9 @@ class SessionDB:
             dim = emb.get("dimension")
             if dim:
                 self._embedding_dim = int(dim)
+            # Explicit enabled switch: defaults to False (opt-in)
+            if self._embedding_base_url:
+                self._embedding_enabled = bool(emb.get("enabled", False))
         except Exception as e:
             logger.debug("Failed to load embedding config: %s", e)
 
@@ -360,6 +366,7 @@ class SessionDB:
 
         # Embedding config (v12 vector search)
         self._embedding_base_url = None
+        self._embedding_enabled = False
         self._embedding_model = "Qwen3-Embedding-0.6B"
         self._embedding_api_key = None
         self._embedding_dim = 1024
@@ -1591,7 +1598,7 @@ class SessionDB:
 
         # Compute embedding outside the write txn (I/O operation)
         embed_text = (content or "").strip()
-        message_embedding = self._compute_embedding(embed_text) if self._embedding_base_url else None
+        message_embedding = self._compute_embedding(embed_text) if self._embedding_enabled else None
 
         def _do(conn):
             cursor = conn.execute(
@@ -2448,7 +2455,7 @@ class SessionDB:
                     matches = [dict(row) for row in cursor.fetchall()]
 
         # ── Vector fallback: if FTS returned nothing, try pure cosine search ──
-        if not matches and self._embedding_base_url:
+        if not matches and self._embedding_enabled:
             try:
                 query_embed = self._compute_embedding(query)
                 if query_embed:
@@ -2538,7 +2545,7 @@ class SessionDB:
                 match["context"] = []
 
         # ── Hybrid re-ranking with cosine similarity ──
-        if matches and self._embedding_base_url:
+        if matches and self._embedding_enabled:
             try:
                 query_embed = self._compute_embedding(query)
                 if query_embed:
