@@ -3306,8 +3306,9 @@ def _is_public_bind() -> bool:
     allowed as well.  Otherwise ``/api/pty`` closes before accept and the browser
     can only render the generic ``[session ended]`` banner.
     """
-    bound_host = getattr(app.state, "bound_host", "")
-    return bool(bound_host) and bound_host not in _LOOPBACK_HOSTS
+    return bool(getattr(app.state, "allow_public", False)) or getattr(
+        app.state, "bound_host", ""
+    ) in {"0.0.0.0", "::"}
 
 
 def _ws_client_is_allowed(ws: "WebSocket") -> bool:
@@ -4558,6 +4559,7 @@ def start_server(
     # PTY child uses to publish events to the dashboard sidebar.
     app.state.bound_host = host
     app.state.bound_port = port
+    app.state.allow_public = allow_public
 
     if open_browser:
         import webbrowser
