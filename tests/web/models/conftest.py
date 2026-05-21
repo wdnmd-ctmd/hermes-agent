@@ -58,7 +58,10 @@ def _pick_dashboard_port() -> int:
     if "HERMES_TEST_DASHBOARD_PORT" in os.environ:
         return int(os.environ["HERMES_TEST_DASHBOARD_PORT"])
 
-    base = 9129 + (_worker_index() * 20)
+    # The repo test runner executes test files in parallel subprocesses; each
+    # subprocess may also use xdist workers. Avoid all subprocesses racing for
+    # the same 9129-9148 window by deriving a stable, per-process port range.
+    base = 20000 + ((os.getpid() % 1000) * 20) + (_worker_index() * 2000)
     for port in range(base, base + 20):
         if _port_is_free(port):
             return port
