@@ -385,8 +385,11 @@ def _isolate_hermes_home(_hermetic_environment):
 # from one test's session into another's.
 
 @pytest.fixture(autouse=True)
-def _reset_module_state():
+def _reset_module_state(_hermetic_environment):
     """Clear module-level mutable state and ContextVars between tests.
+
+    Depends on ``_hermetic_environment`` so HERMES_HOME is redirected before
+    config singletons (notably ``cli.CLI_CONFIG``) are reloaded.
 
     Keeps state from leaking across tests on the same xdist worker. Modules
     that don't exist yet (test collection before production import) are
@@ -489,6 +492,21 @@ def _reset_module_state():
         from agent import auxiliary_client as _aux_mod
         _aux_mod.clear_runtime_main()
         _aux_mod._reset_aux_unhealthy_cache()
+    except Exception:
+        pass
+
+    # --- cli.CLI_CONFIG / cli._hermes_home — both are loaded once at import
+    #     time, but tests rewrite HERMES_HOME per test. If cli was imported
+    #     before the hermetic temp home was installed, load_cli_config() would
+    #     keep reading the developer's real ~/.hermes/config.yaml via the stale
+    #     module-level _hermes_home path. That leaked delegation.provider into
+    #     delegate_task tests in full-suite xdist runs.
+    try:
+        import cli as _cli_mod
+        from hermes_constants import get_hermes_home as _get_hermes_home
+
+        _cli_mod._hermes_home = _get_hermes_home()
+        _cli_mod.CLI_CONFIG = _cli_mod.load_cli_config()
     except Exception:
         pass
 
