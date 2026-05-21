@@ -724,9 +724,16 @@ def try_activate_fallback(agent, reason: "FailoverReason | None" = None) -> bool
     current_model = (getattr(agent, "model", "") or "").strip()
     current_base_url = str(getattr(agent, "base_url", "") or "").rstrip("/").lower()
     fb_base_url_for_dedup = (fb.get("base_url") or "").strip().rstrip("/").lower()
-    if fb_provider == current_provider and fb_model == current_model:
+    # Only skip if ALL three match — same provider, model, AND base_url.
+    # For custom providers, the same model can run on different backends
+    # (different IPs/ports) and should NOT be skipped.
+    if (
+        fb_provider == current_provider
+        and fb_model == current_model
+        and fb_base_url_for_dedup == current_base_url
+    ):
         logging.warning(
-            "Fallback skip: chain entry %s/%s matches current provider/model",
+            "Fallback skip: chain entry %s/%s matches current provider/model/base_url",
             fb_provider, fb_model,
         )
         return agent._try_activate_fallback()
@@ -820,6 +827,7 @@ def try_activate_fallback(agent, reason: "FailoverReason | None" = None) -> bool
         if hasattr(agent, "_transport_cache"):
             agent._transport_cache.clear()
         agent._fallback_activated = True
+        agent._fallback_activated_at = time.monotonic()
 
         # Honor per-provider / per-model request_timeout_seconds for the
         # fallback target (same knob the primary client uses).  None = use
