@@ -461,8 +461,36 @@ export interface PlatformStatus {
   updated_at: string
 }
 
+export interface AskStatusResponse {
+  checked_at?: string
+  configured: boolean
+  error?: string
+  error_type?: string
+  explicit_journal_path_required: boolean
+  heartbeat_path?: string
+  heartbeat_pid?: number
+  heartbeat_status?: string
+  journal_count?: number
+  journal_exists?: boolean
+  journal_hash?: string
+  journal_path?: string
+  local_observer_only?: boolean
+  mode?: string
+  no_gateway_wiring: boolean
+  no_global_runtime_switch: boolean
+  no_live_tool_dispatch: boolean
+  no_model_tools_wiring: boolean
+  no_run_agent_wiring: boolean
+  no_service_restart: boolean
+  pid?: number
+  raw_payload_omitted: boolean
+  state_hash?: string
+  status: string
+}
+
 export interface StatusResponse {
   active_sessions: number
+  ask_status?: AskStatusResponse
   config_path: string
   config_version: number
   env_path: string

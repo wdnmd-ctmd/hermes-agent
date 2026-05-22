@@ -631,6 +631,81 @@ except (ValueError, TypeError):
 # config surface.
 
 
+_ASK_DESKTOP_STATUS_SAFE_FIELDS: frozenset = frozenset(
+    {
+        "checked_at",
+        "error_type",
+        "heartbeat_path",
+        "heartbeat_pid",
+        "heartbeat_status",
+        "journal_count",
+        "journal_exists",
+        "journal_hash",
+        "journal_path",
+        "mode",
+        "pid",
+        "state_hash",
+        "status",
+    }
+)
+
+
+def _get_ask_desktop_status() -> Dict[str, Any]:
+    """Return a safe read-only ASK status payload for Desktop/Cockpit.
+
+    The dashboard must not guess a primary journal path or fall back to the
+    legacy patch log. Operators opt in by setting ASK_LOCAL_RUNTIME_JOURNAL_PATH
+    (and optionally ASK_LOCAL_RUNTIME_HEARTBEAT_PATH) to explicit local paths.
+    """
+    safety_flags: Dict[str, Any] = {
+        "explicit_journal_path_required": True,
+        "local_observer_only": True,
+        "raw_payload_omitted": True,
+        "no_global_runtime_switch": True,
+        "no_gateway_wiring": True,
+        "no_run_agent_wiring": True,
+        "no_model_tools_wiring": True,
+        "no_service_restart": True,
+        "no_live_tool_dispatch": True,
+    }
+    base: Dict[str, Any] = {
+        "configured": False,
+        "status": "not_configured",
+        **safety_flags,
+    }
+    journal_path = (os.environ.get("ASK_LOCAL_RUNTIME_JOURNAL_PATH") or "").strip()
+    if not journal_path:
+        return base
+
+    heartbeat_path = (os.environ.get("ASK_LOCAL_RUNTIME_HEARTBEAT_PATH") or "").strip()
+    try:
+        from patch_loop import ask_local_runtime_status
+
+        status = ask_local_runtime_status(
+            journal_path,
+            heartbeat_path=heartbeat_path or None,
+            mode="desktop_status",
+        )
+        raw_payload = status.model_dump(mode="json", exclude_none=True)
+        payload = {key: raw_payload[key] for key in _ASK_DESKTOP_STATUS_SAFE_FIELDS if key in raw_payload}
+        payload["configured"] = True
+        payload.update(safety_flags)
+        return payload
+    except Exception as exc:
+        blocked = dict(base)
+        blocked.update(
+            {
+                "configured": True,
+                "status": "blocked",
+                "mode": "desktop_status",
+                "journal_path": str(Path(journal_path).expanduser()),
+                "error_type": type(exc).__name__,
+                "error": "ask_status_unavailable",
+            }
+        )
+        return blocked
+
+
 def _probe_gateway_health() -> tuple[bool, dict | None]:
     """Probe the gateway via its HTTP health endpoint (cross-container).
 
@@ -786,6 +861,7 @@ async def get_status():
         "gateway_exit_reason": gateway_exit_reason,
         "gateway_updated_at": gateway_updated_at,
         "active_sessions": active_sessions,
+        "ask_status": _get_ask_desktop_status(),
     }
 
 
