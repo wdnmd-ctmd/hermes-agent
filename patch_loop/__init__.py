@@ -49,6 +49,13 @@ from .ontology_query import (
     query_hivemind_claims,
     summarize_hivemind_claims,
 )
+from .ask_local_runtime import (
+    AskLocalRuntimePaths,
+    AskLocalRuntimeStatus,
+    ask_local_runtime_json_schema,
+    ask_local_runtime_status,
+    build_ask_local_runtime_paths,
+)
 from .primary_state_journal import (
     PrimaryStateJournal,
     PrimaryStateJournalAppendResult,
@@ -129,6 +136,8 @@ __all__ = [
     "AgentBundleReviewReport",
     "AgentBundleSummary",
     "AgentRegistryStateV0",
+    "AskLocalRuntimePaths",
+    "AskLocalRuntimeStatus",
     "Claim",
     "ClaimVerification",
     "ExpectedEffect",
@@ -182,6 +191,9 @@ __all__ = [
     "VisibilityV0",
     "apply_patch",
     "assistant_message_patch",
+    "ask_local_runtime_json_schema",
+    "ask_local_runtime_status",
+    "build_ask_local_runtime_paths",
     "agent_bundle_draft_json_schema",
     "agent_bundle_review_json_schema",
     "agent_bundle_summary_json_schema",
