@@ -829,6 +829,10 @@ def try_activate_fallback(agent, reason: "FailoverReason | None" = None) -> bool
             agent._transport_cache.clear()
         agent._fallback_activated = True
         agent._fallback_activated_at = time.monotonic()
+        # Invalidate any stale health-check success from a prior cycle.
+        # Without this, a second failover would see _primary_healthy == True
+        # and try to restore to the dead primary without re-probing.
+        agent._primary_healthy = False
 
         # Honor per-provider / per-model request_timeout_seconds for the
         # fallback target (same knob the primary client uses).  None = use
