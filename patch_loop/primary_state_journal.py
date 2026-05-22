@@ -4,6 +4,7 @@ import errno
 import hashlib
 import json
 import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -118,6 +119,102 @@ def _canonical_line(envelope: PatchEnvelopeV0) -> str:
     ) + "\n"
 
 
+def _directory_open_flags() -> int:
+    flags = os.O_RDONLY
+    if hasattr(os, "O_DIRECTORY"):
+        flags |= os.O_DIRECTORY
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    return flags
+
+
+def _open_parent_dir_no_follow(path: Path, *, missing_ok: bool = False) -> int | None:
+    """Open every parent component with O_NOFOLLOW and return the final dir fd."""
+
+    if not path.parent.is_absolute():
+        raise PrimaryStateJournalPathError("primary state journal path must be absolute")
+
+    flags = _directory_open_flags()
+    try:
+        current_fd = os.open(os.sep, flags)
+    except OSError as exc:
+        if exc.errno in {errno.ENOTDIR, errno.ELOOP}:
+            raise PrimaryStateJournalPathError("journal root path must be a real directory") from None
+        raise
+
+    try:
+        for part in path.parent.parts[1:]:
+            if not part:
+                continue
+            try:
+                next_fd = os.open(part, flags, dir_fd=current_fd)
+            except OSError as exc:
+                if missing_ok and exc.errno == errno.ENOENT:
+                    os.close(current_fd)
+                    return None
+                if exc.errno in {errno.ENOENT, errno.ENOTDIR, errno.ELOOP}:
+                    raise PrimaryStateJournalPathError(
+                        f"journal parent path must be a real directory: {path.parent}"
+                    ) from None
+                raise
+            os.close(current_fd)
+            current_fd = next_fd
+        return current_fd
+    except Exception:
+        os.close(current_fd)
+        raise
+
+
+def _open_leaf_no_follow(parent_fd: int, path: Path, flags: int, mode: int = 0o600) -> int:
+    try:
+        fd = os.open(path.name, flags, mode, dir_fd=parent_fd)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise PrimaryStateJournalPathError(f"journal path must not be a symlink: {path}") from None
+        if exc.errno in {errno.EISDIR, errno.ENOTDIR}:
+            raise PrimaryStateJournalPathError(
+                f"primary state journal path must be a file path: {path}"
+            ) from None
+        raise
+
+    try:
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise PrimaryStateJournalPathError(
+                f"primary state journal path must be a file path: {path}"
+            )
+    except Exception:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _read_lines_no_follow(path: Path) -> list[str]:
+    parent_fd = _open_parent_dir_no_follow(path, missing_ok=True)
+    if parent_fd is None:
+        return []
+
+    flags = os.O_RDONLY
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+
+    try:
+        try:
+            fd = _open_leaf_no_follow(parent_fd, path, flags)
+        except OSError as exc:
+            if exc.errno == errno.ENOENT:
+                return []
+            raise
+    finally:
+        os.close(parent_fd)
+
+    with os.fdopen(fd, "r", encoding="utf-8") as handle:
+        return list(handle)
+
+
 def _append_line_no_follow(path: Path, line: str) -> None:
     """Append one canonical line while refusing symlink leaves when supported."""
 
@@ -127,27 +224,13 @@ def _append_line_no_follow(path: Path, line: str) -> None:
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
 
-    parent_flags = os.O_RDONLY
-    if hasattr(os, "O_DIRECTORY"):
-        parent_flags |= os.O_DIRECTORY
-    if hasattr(os, "O_CLOEXEC"):
-        parent_flags |= os.O_CLOEXEC
-
+    parent_fd = _open_parent_dir_no_follow(path)
+    if parent_fd is None:
+        raise PrimaryStateJournalPathError(
+            f"journal parent path must be a real directory: {path.parent}"
+        )
     try:
-        parent_fd = os.open(path.parent, parent_flags)
-    except OSError as exc:
-        if exc.errno in {errno.ENOTDIR, errno.ELOOP}:
-            raise PrimaryStateJournalPathError(
-                f"journal parent path must be a real directory: {path.parent}"
-            ) from None
-        raise
-    try:
-        try:
-            fd = os.open(path.name, flags, 0o600, dir_fd=parent_fd)
-        except OSError as exc:
-            if exc.errno == errno.ELOOP:
-                raise PrimaryStateJournalPathError(f"journal path must not be a symlink: {path}") from None
-            raise
+        fd = _open_leaf_no_follow(parent_fd, path, flags)
     finally:
         os.close(parent_fd)
 
@@ -190,41 +273,35 @@ class PrimaryStateJournal:
 
     def read_all(self) -> list[PatchEnvelopeV0]:
         self._ensure_path_safe()
-        if not self.path.exists():
-            return []
 
         records: list[PatchEnvelopeV0] = []
-        with self.path.open("r", encoding="utf-8") as handle:
-            for line_number, line in enumerate(handle, start=1):
-                stripped = line.strip()
-                if not stripped:
-                    continue
-                try:
-                    payload = json.loads(stripped)
-                except json.JSONDecodeError:
-                    raise PrimaryStateJournalRecordError(
-                        f"invalid primary state journal JSON in {self.path} at line {line_number}",
-                        path=self.path,
-                        line_number=line_number,
-                    ) from None
-                try:
-                    records.append(PatchEnvelopeV0.model_validate(payload))
-                except PatchEnvelopeV0ValidationError:
-                    raise PrimaryStateJournalRecordError(
-                        f"invalid primary state journal record in {self.path} at line {line_number}",
-                        path=self.path,
-                        line_number=line_number,
-                    ) from None
+        for line_number, line in enumerate(_read_lines_no_follow(self.path), start=1):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                payload = json.loads(stripped)
+            except json.JSONDecodeError:
+                raise PrimaryStateJournalRecordError(
+                    f"invalid primary state journal JSON in {self.path} at line {line_number}",
+                    path=self.path,
+                    line_number=line_number,
+                ) from None
+            try:
+                records.append(PatchEnvelopeV0.model_validate(payload))
+            except PatchEnvelopeV0ValidationError:
+                raise PrimaryStateJournalRecordError(
+                    f"invalid primary state journal record in {self.path} at line {line_number}",
+                    path=self.path,
+                    line_number=line_number,
+                ) from None
         return records
 
     def count(self) -> int:
         return len(self.read_all())
 
     def _line_count(self) -> int:
-        if not self.path.exists():
-            return 0
-        with self.path.open("r", encoding="utf-8") as handle:
-            return sum(1 for _ in handle)
+        return len(_read_lines_no_follow(self.path))
 
     def _ensure_path_safe(self) -> None:
         if self.path.exists() and self.path.is_dir():
