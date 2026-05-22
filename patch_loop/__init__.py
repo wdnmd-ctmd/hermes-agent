@@ -49,6 +49,13 @@ from .ontology_query import (
     query_hivemind_claims,
     summarize_hivemind_claims,
 )
+from .ontology_review import (
+    HiveMindClaimReviewCheck,
+    HiveMindClaimReviewPacket,
+    HiveMindClaimReviewReport,
+    hivemind_claim_review_json_schema,
+    review_hivemind_claims,
+)
 from .runtime_capture import (
     RuntimeCaptureEvent,
     RuntimeCaptureKind,
@@ -159,6 +166,9 @@ __all__ = [
     "HIVEMIND_CLAIMS_REGION",
     "HarnessState",
     "HiveMindClaimQueryReport",
+    "HiveMindClaimReviewCheck",
+    "HiveMindClaimReviewPacket",
+    "HiveMindClaimReviewReport",
     "HiveMindClaimSummary",
     "HiveMindStateV0",
     "JsonPatchOp",
@@ -224,6 +234,7 @@ __all__ = [
     "foundry_intake_draft_json_schema",
     "foundry_intake_draft_to_patch",
     "hivemind_claim_query_json_schema",
+    "hivemind_claim_review_json_schema",
     "hivemind_claim_summary_json_schema",
     "load_primary_state",
     "ontology_claim_hash",
@@ -244,6 +255,7 @@ __all__ = [
     "redact_runtime_capture_value",
     "replay",
     "review_agent_bundle_artifact",
+    "review_hivemind_claims",
     "runtime_capture_hash",
     "runtime_capture_json_schema",
     "runtime_capture_to_patch_envelope",
