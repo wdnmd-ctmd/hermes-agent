@@ -222,6 +222,21 @@ def _as_envelope(record: Patch | PatchEnvelopeV0 | dict[str, Any]) -> PatchEnvel
     raise TypeError(f"expected Patch or PatchEnvelopeV0, got {type(record).__name__}")
 
 
+def _project_foundry_intake(state: StateV0, path: str, value: Any) -> None:
+    child = path.removeprefix(f"{FOUNDRY_INTAKES_REGION}/")
+    if not child or "/" in child or "\\" in child or "." in child or "~" in child:
+        return
+    try:
+        from .foundry_intake import FoundryIntakeDraft
+
+        draft = FoundryIntakeDraft.model_validate(value).model_dump(mode="json")
+    except Exception:
+        return
+    if draft.get("intake_id") != child:
+        return
+    state.foundry.intakes[child] = deepcopy(draft)
+
+
 def _apply_add(state: StateV0, envelope: PatchEnvelopeV0, path: str, value: Any, op_index: int) -> None:
     if path == "/conversation_log/-":
         state.conversation_log.append(deepcopy(value))
@@ -272,6 +287,7 @@ def _apply_add(state: StateV0, envelope: PatchEnvelopeV0, path: str, value: Any,
         return
 
     if path.startswith(f"{FOUNDRY_INTAKES_REGION}/"):
+        _project_foundry_intake(state, path, value)
         return
 
     if path.startswith(f"{HIVEMIND_CLAIMS_REGION}/"):
