@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .foundry_intake import FOUNDRY_INTAKES_REGION, FoundryIntakeDraft
 from .ontology import HIVEMIND_CLAIMS_REGION, OntologyClaim
+from .runtime_capture import RuntimeCaptureEvent
 from .schema import Patch
 from .schema_v0 import PatchEnvelopeV0, upcast_patch_to_envelope_v0
 
@@ -103,6 +104,13 @@ class AgentRegistryStateV0(BaseModel):
     lifecycle_events: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class RuntimeCaptureRegionV0(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    by_id: dict[str, RuntimeCaptureEvent] = Field(default_factory=dict)
+    order: list[str] = Field(default_factory=list)
+
+
 class StateV0(BaseModel):
     """Typed ASK/SOAT state projection v0.1.
 
@@ -126,6 +134,7 @@ class StateV0(BaseModel):
     foundry: FoundryStateV0 = Field(default_factory=FoundryStateV0)
     hivemind: HiveMindStateV0 = Field(default_factory=HiveMindStateV0)
     agent_registry: AgentRegistryStateV0 = Field(default_factory=AgentRegistryStateV0)
+    runtime_captures: RuntimeCaptureRegionV0 = Field(default_factory=RuntimeCaptureRegionV0)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -262,6 +271,28 @@ def _validated_hivemind_claim_projection(path: str, value: Any) -> tuple[str, di
     return claim_id, claim.model_dump(mode="json")
 
 
+def _project_runtime_capture_by_id(state: StateV0, path: str, value: Any) -> None:
+    capture_id = path.removeprefix("/runtime_captures/by_id/")
+    if not capture_id or "/" in capture_id or "~" in capture_id:
+        return
+    try:
+        event = RuntimeCaptureEvent.model_validate(value)
+    except (TypeError, ValueError, ValidationError):
+        return
+    if event.capture_id != capture_id:
+        return
+    state.runtime_captures.by_id[capture_id] = event
+
+
+def _project_runtime_capture_order(state: StateV0, value: Any) -> None:
+    if not isinstance(value, str) or not value or "/" in value or "~" in value:
+        return
+    if value not in state.runtime_captures.by_id:
+        return
+    if value not in state.runtime_captures.order:
+        state.runtime_captures.order.append(value)
+
+
 def _apply_add(state: StateV0, envelope: PatchEnvelopeV0, path: str, value: Any, op_index: int) -> None:
     if path == "/conversation_log/-":
         state.conversation_log.append(deepcopy(value))
@@ -322,6 +353,14 @@ def _apply_add(state: StateV0, envelope: PatchEnvelopeV0, path: str, value: Any,
             state.hivemind.claims[claim_id] = claim_json
             if claim_id not in state.hivemind.claim_order:
                 state.hivemind.claim_order.append(claim_id)
+        return
+
+    if path.startswith("/runtime_captures/by_id/"):
+        _project_runtime_capture_by_id(state, path, value)
+        return
+
+    if path == "/runtime_captures/order/-":
+        _project_runtime_capture_order(state, value)
         return
 
     if path.startswith("/metadata/"):
