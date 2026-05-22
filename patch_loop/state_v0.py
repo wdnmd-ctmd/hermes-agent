@@ -3,14 +3,14 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any, Iterable
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .foundry_intake import FOUNDRY_INTAKES_REGION, FoundryIntakeDraft
+from .ontology import HIVEMIND_CLAIMS_REGION, OntologyClaim
 from .schema import Patch
 from .schema_v0 import PatchEnvelopeV0, upcast_patch_to_envelope_v0
 
 STATE_SCHEMA_VERSION_V0 = "0.1"
-FOUNDRY_INTAKES_REGION = "/foundry/intakes"
-HIVEMIND_CLAIMS_REGION = "/hivemind/claims"
 
 
 class StateMetaV0(BaseModel):
@@ -227,14 +227,39 @@ def _project_foundry_intake(state: StateV0, path: str, value: Any) -> None:
     if not child or "/" in child or "\\" in child or "." in child or "~" in child:
         return
     try:
-        from .foundry_intake import FoundryIntakeDraft
-
         draft = FoundryIntakeDraft.model_validate(value).model_dump(mode="json")
-    except Exception:
+    except (TypeError, ValueError, ValidationError):
         return
     if draft.get("intake_id") != child:
         return
     state.foundry.intakes[child] = deepcopy(draft)
+
+
+def _validated_hivemind_claim_projection(path: str, value: Any) -> tuple[str, dict[str, Any]] | None:
+    claim_id = path.removeprefix(f"{HIVEMIND_CLAIMS_REGION}/")
+    if not claim_id or "/" in claim_id:
+        return None
+    try:
+        normalized_path = OntologyClaim.model_validate(
+            {
+                "claim_id": claim_id,
+                "subject_entity_id": "path-validation-subject",
+                "predicate": "path_validation",
+                "object_value": "path validation",
+                "statement": "path validation",
+                "evidence_refs": ["path-validation-evidence"],
+                "provenance": "path validation",
+                "asserted_by": "path validation",
+                "created_ts": "1970-01-01T00:00:00Z",
+                "status": "proposed",
+            }
+        ).claim_id
+        claim = OntologyClaim.model_validate(value)
+    except (TypeError, ValueError, ValidationError):
+        return None
+    if claim_id != normalized_path or claim_id != claim.claim_id:
+        return None
+    return claim_id, claim.model_dump(mode="json")
 
 
 def _apply_add(state: StateV0, envelope: PatchEnvelopeV0, path: str, value: Any, op_index: int) -> None:
@@ -291,6 +316,12 @@ def _apply_add(state: StateV0, envelope: PatchEnvelopeV0, path: str, value: Any,
         return
 
     if path.startswith(f"{HIVEMIND_CLAIMS_REGION}/"):
+        projected = _validated_hivemind_claim_projection(path, value)
+        if projected is not None:
+            claim_id, claim_json = projected
+            state.hivemind.claims[claim_id] = claim_json
+            if claim_id not in state.hivemind.claim_order:
+                state.hivemind.claim_order.append(claim_id)
         return
 
     if path.startswith("/metadata/"):
