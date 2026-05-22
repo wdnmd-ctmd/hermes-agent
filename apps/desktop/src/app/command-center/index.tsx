@@ -47,6 +47,8 @@ import { OverlayMain, OverlayNavItem, OverlaySidebar, OverlaySplitLayout } from 
 import { OverlayView } from '../overlays/overlay-view'
 import { ARTIFACTS_ROUTE, MESSAGING_ROUTE, NEW_CHAT_ROUTE, SETTINGS_ROUTE, SKILLS_ROUTE } from '../routes'
 
+import { describeAskStatus } from './ask-status'
+
 export type CommandCenterSection = 'models' | 'sessions' | 'system' | 'usage'
 
 const SECTIONS = ['sessions', 'system', 'models', 'usage'] as const satisfies readonly CommandCenterSection[]
@@ -455,6 +457,7 @@ export function CommandCenterView({
   const showGlobalSearchResults = debouncedQuery.length > 0
   const hasGlobalSearchResults = searchGroups.length > 0
   const sessionListHasResults = filteredSessions.length > 0
+  const askStatusDescription = describeAskStatus(status?.ask_status)
 
   const runSystemAction = useCallback(
     async (kind: 'restart' | 'update') => {
@@ -881,10 +884,34 @@ export function CommandCenterView({
                         {systemAction.running ? 'running' : systemAction.exit_code === 0 ? 'done' : 'failed'}
                       </div>
                     )}
-                  </div>
-                ) : (
-                  <div className="text-xs text-muted-foreground">Loading status...</div>
-                )}
+                    <div className="rounded-lg border border-border/60 bg-background/45 p-2.5">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={cn(
+                            'size-2 rounded-full',
+                            askStatusDescription.tone === 'good'
+                              ? 'bg-emerald-500'
+                              : askStatusDescription.tone === 'warn'
+                                ? 'bg-amber-500'
+                                : 'bg-muted-foreground/50'
+                          )}
+                        />
+                        <span className="font-medium text-foreground">{askStatusDescription.label}</span>
+                      </div>
+                      <div className="mt-1 text-xs text-muted-foreground">{askStatusDescription.detail}</div>
+                      {status.ask_status?.journal_path && (
+                        <div className="mt-1 truncate font-mono text-[0.65rem] text-muted-foreground/80">
+                          {status.ask_status.journal_path}
+                        </div>
+                      )}
+                      <div className="mt-1 text-[0.65rem] tracking-[0.08em] text-muted-foreground/70 uppercase">
+                        Read-only · no gateway/run_agent/model_tools wiring · raw payload omitted
+                      </div>
+                    </div>
+                   </div>
+                 ) : (
+                   <div className="text-xs text-muted-foreground">Loading status...</div>
+                 )}
               </OverlayCard>
 
               <OverlayCard className="min-h-0 overflow-hidden p-2">

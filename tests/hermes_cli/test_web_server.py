@@ -125,6 +125,103 @@ class TestWebServerEndpoints:
         assert "hermes_home" in data
         assert "active_sessions" in data
 
+    def test_get_status_reports_ask_status_as_not_configured_without_default_journal(self, monkeypatch):
+        monkeypatch.delenv("ASK_LOCAL_RUNTIME_JOURNAL_PATH", raising=False)
+        monkeypatch.delenv("ASK_LOCAL_RUNTIME_HEARTBEAT_PATH", raising=False)
+
+        resp = self.client.get("/api/status")
+
+        assert resp.status_code == 200
+        ask_status = resp.json()["ask_status"]
+        assert ask_status["configured"] is False
+        assert ask_status["status"] == "not_configured"
+        assert ask_status["explicit_journal_path_required"] is True
+        assert ask_status["raw_payload_omitted"] is True
+        assert ask_status["no_global_runtime_switch"] is True
+        assert ask_status["no_gateway_wiring"] is True
+        assert ask_status["no_run_agent_wiring"] is True
+        assert ask_status["no_model_tools_wiring"] is True
+        assert ask_status["no_service_restart"] is True
+        assert ask_status["no_live_tool_dispatch"] is True
+        assert "journal_path" not in ask_status
+
+    def test_get_status_reports_safe_ask_status_from_explicit_env_paths(self, tmp_path, monkeypatch):
+        from patch_loop import build_ask_local_runtime_paths
+
+        paths = build_ask_local_runtime_paths("local-dev", run_id="desktop-status", base_dir=tmp_path, create=True)
+        Path(paths.heartbeat_path).write_text(
+            json.dumps({"status": "running", "pid": 654, "raw": "must-not-copy"}),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("ASK_LOCAL_RUNTIME_JOURNAL_PATH", paths.journal_path)
+        monkeypatch.setenv("ASK_LOCAL_RUNTIME_HEARTBEAT_PATH", paths.heartbeat_path)
+
+        resp = self.client.get("/api/status")
+
+        assert resp.status_code == 200
+        ask_status = resp.json()["ask_status"]
+        dumped = json.dumps(ask_status, sort_keys=True)
+        assert ask_status["configured"] is True
+        assert ask_status["status"] == "ready"
+        assert ask_status["mode"] == "desktop_status"
+        assert ask_status["journal_path"] == paths.journal_path
+        assert ask_status["journal_count"] == 0
+        assert ask_status["heartbeat_status"] == "running"
+        assert ask_status["heartbeat_pid"] == 654
+        assert ask_status["raw_payload_omitted"] is True
+        assert ask_status["no_global_runtime_switch"] is True
+        assert ask_status["no_gateway_wiring"] is True
+        assert ask_status["no_run_agent_wiring"] is True
+        assert ask_status["no_model_tools_wiring"] is True
+        assert ask_status["no_service_restart"] is True
+        assert ask_status["no_live_tool_dispatch"] is True
+        assert "must-not-copy" not in dumped
+        assert '"raw":' not in dumped
+
+    def test_get_status_allowlists_ask_status_fields_from_runtime_model(self, tmp_path, monkeypatch):
+        import patch_loop
+
+        journal_path = str(tmp_path / "journal.jsonl")
+        monkeypatch.setenv("ASK_LOCAL_RUNTIME_JOURNAL_PATH", journal_path)
+        monkeypatch.delenv("ASK_LOCAL_RUNTIME_HEARTBEAT_PATH", raising=False)
+
+        class _FakeAskStatus:
+            def model_dump(self, **_kwargs):
+                return {
+                    "status": "ready",
+                    "mode": "desktop_status",
+                    "journal_path": journal_path,
+                    "journal_count": 1,
+                    "journal_hash": "journal-hash",
+                    "state_hash": "state-hash",
+                    "raw": "must-not-copy",
+                    "payload": {"secret": "must-not-copy"},
+                    "candidate_envelope": "must-not-copy",
+                    "explicit_journal_path_required": True,
+                    "no_gateway_wiring": True,
+                    "no_global_runtime_switch": True,
+                    "no_live_tool_dispatch": True,
+                    "no_model_tools_wiring": True,
+                    "no_run_agent_wiring": True,
+                    "no_service_restart": True,
+                }
+
+        monkeypatch.setattr(patch_loop, "ask_local_runtime_status", lambda *_args, **_kwargs: _FakeAskStatus())
+
+        resp = self.client.get("/api/status")
+
+        assert resp.status_code == 200
+        ask_status = resp.json()["ask_status"]
+        dumped = json.dumps(ask_status, sort_keys=True)
+        assert ask_status["configured"] is True
+        assert ask_status["status"] == "ready"
+        assert ask_status["journal_path"] == journal_path
+        assert ask_status["raw_payload_omitted"] is True
+        assert "raw" not in ask_status
+        assert "payload" not in ask_status
+        assert "candidate_envelope" not in ask_status
+        assert "must-not-copy" not in dumped
+
     def test_get_sessions_uses_only_persisted_cwd(self, monkeypatch):
         """Session rows without persisted cwd must not inherit TERMINAL_CWD.
 
