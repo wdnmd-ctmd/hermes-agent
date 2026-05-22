@@ -121,7 +121,7 @@ def _ext_to_mime(ext: str) -> str:
 
 
 def _render_mentions(text: str, mentions: list) -> str:
-    """Replace Signal mention placeholders (\\uFFFC) with readable @identifiers.
+    """Replace Signal mention placeholders (\uFFFC) with readable @identifiers.
 
     Signal encodes @mentions as the Unicode object replacement character
     with out-of-band metadata containing the mentioned user's UUID/number.
@@ -596,6 +596,7 @@ class SignalAdapter(BasePlatformAdapter):
             media_urls=media_urls,
             media_types=media_types,
             timestamp=timestamp,
+            message_id=str(ts_ms) if ts_ms else None,
             raw_message={"sender": sender, "timestamp_ms": ts_ms},
             reply_to_message_id=reply_to_id,
             reply_to_text=reply_to_text,
@@ -951,6 +952,12 @@ class SignalAdapter(BasePlatformAdapter):
                 params["textStyle"] = text_styles[0]
             else:
                 params["textStyles"] = text_styles
+
+        if reply_to is not None:
+            try:
+                params["quoteTimestamp"] = int(reply_to)
+            except (ValueError, TypeError):
+                pass
 
         if chat_id.startswith("group:"):
             params["groupId"] = chat_id[6:]
