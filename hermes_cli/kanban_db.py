@@ -132,6 +132,35 @@ def _resolve_claim_ttl_seconds(ttl_seconds: Optional[int] = None) -> int:
     return DEFAULT_CLAIM_TTL_SECONDS
 
 
+# When multiple dispatchers run concurrently, detect_crashed_workers() can
+# transiently see _pid_alive() return False during the brief window between
+# fork() and the child PID appearing in /proc (or between SIGCHLD and the
+# parent reaping).  A sibling dispatcher then re-claims and re-spawns the
+# same task, causing duplicate workers.  This grace window suppresses the
+# liveness check until the worker has had enough time to start up.
+DEFAULT_CRASH_GRACE_SECONDS = 30
+
+
+def _resolve_crash_grace_seconds() -> int:
+    """Return the effective crash-detection grace period in seconds.
+
+    Reads ``HERMES_KANBAN_CRASH_GRACE_SECONDS`` from the environment.
+    Falls back to ``DEFAULT_CRASH_GRACE_SECONDS`` when the env var is
+    absent, empty, non-integer, or negative.  A value of 0 restores the
+    legacy immediate-reclaim behaviour (useful for tests and single-
+    dispatcher deployments where the race cannot occur).
+    """
+    raw = os.environ.get("HERMES_KANBAN_CRASH_GRACE_SECONDS", "").strip()
+    if raw:
+        try:
+            parsed = int(raw)
+        except ValueError:
+            parsed = -1
+        if parsed >= 0:
+            return parsed
+    return DEFAULT_CRASH_GRACE_SECONDS
+
+
 # Worker-context caps so build_worker_context() stays bounded on
 # pathological boards (retry-heavy tasks, comment storms, giant
 # summaries). Values chosen to fit a typical 100k-char LLM prompt with
@@ -4249,7 +4278,7 @@ def detect_crashed_workers(conn: sqlite3.Connection) -> list[str]:
     # (task_id, pid, claimer, protocol_violation, error_text)
     with write_txn(conn):
         rows = conn.execute(
-            "SELECT id, worker_pid, claim_lock FROM tasks "
+            "SELECT id, worker_pid, claim_lock, started_at FROM tasks "
             "WHERE status = 'running' AND worker_pid IS NOT NULL"
         ).fetchall()
         host_prefix = f"{_claimer_id().split(':', 1)[0]}:"
@@ -4258,6 +4287,14 @@ def detect_crashed_workers(conn: sqlite3.Connection) -> list[str]:
             lock = row["claim_lock"] or ""
             if not lock.startswith(host_prefix):
                 continue
+            # Grace period: skip liveness check for freshly-claimed tasks.
+            # ``started_at`` is set when a task transitions to ``running``
+            # in ``_claim_task``; it is always populated here.
+            started_at = row["started_at"] if "started_at" in row.keys() else None
+            if started_at is not None:
+                grace = _resolve_crash_grace_seconds()
+                if time.time() - started_at < grace:
+                    continue
             if _pid_alive(row["worker_pid"]):
                 continue
 
