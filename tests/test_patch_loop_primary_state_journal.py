@@ -169,6 +169,170 @@ def test_operations_reject_parent_replaced_with_symlink(tmp_path: Path) -> None:
     assert target.read_text(encoding="utf-8") == "sentinel\n"
 
 
+def test_read_all_rejects_leaf_symlink_swap_after_safety_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import patch_loop.primary_state_journal as module
+
+    path = tmp_path / "primary.jsonl"
+    original = _envelope("env-original")
+    path.write_text(
+        json.dumps(original.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        + "\n",
+        encoding="utf-8",
+    )
+    target = tmp_path / "target.jsonl"
+    target.write_text(
+        json.dumps(
+            _envelope("env-target").model_dump(mode="json"),
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    journal = PrimaryStateJournal(path)
+    original_reject = module._reject_symlink_components
+    swapped = False
+
+    def swap_leaf_after_check(checked_path: Path) -> None:
+        nonlocal swapped
+        original_reject(checked_path)
+        if Path(checked_path) == path and not swapped:
+            swapped = True
+            path.unlink()
+            path.symlink_to(target)
+
+    monkeypatch.setattr(module, "_reject_symlink_components", swap_leaf_after_check)
+
+    with pytest.raises(PrimaryStateJournalPathError):
+        journal.read_all()
+
+
+def test_append_rejects_parent_symlink_swap_after_final_safety_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import patch_loop.primary_state_journal as module
+
+    parent = tmp_path / "journal-parent"
+    parent.mkdir()
+    path = parent / "primary.jsonl"
+    journal = PrimaryStateJournal(path)
+    linked_parent = tmp_path / "linked-parent"
+    linked_parent.mkdir()
+    target = linked_parent / "primary.jsonl"
+    target.write_text("sentinel\n", encoding="utf-8")
+    original_reject = module._reject_symlink_components
+    path_checks = 0
+
+    def swap_parent_after_second_check(checked_path: Path) -> None:
+        nonlocal path_checks
+        original_reject(checked_path)
+        if Path(checked_path) == path:
+            path_checks += 1
+        if path_checks == 2 and parent.exists() and not parent.is_symlink():
+            parent.rmdir()
+            parent.symlink_to(linked_parent, target_is_directory=True)
+
+    monkeypatch.setattr(module, "_reject_symlink_components", swap_parent_after_second_check)
+
+    with pytest.raises(PrimaryStateJournalPathError):
+        journal.append(_envelope("env-parent-race"))
+
+    assert target.read_text(encoding="utf-8") == "sentinel\n"
+
+
+def test_read_all_rejects_intermediate_parent_symlink_swap_after_safety_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import patch_loop.primary_state_journal as module
+
+    ancestor = tmp_path / "safe-ancestor"
+    parent = ancestor / "journal-parent"
+    parent.mkdir(parents=True)
+    path = parent / "primary.jsonl"
+    path.write_text(
+        json.dumps(
+            _envelope("env-original").model_dump(mode="json"),
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    linked_ancestor = tmp_path / "linked-ancestor"
+    linked_parent = linked_ancestor / "journal-parent"
+    linked_parent.mkdir(parents=True)
+    target = linked_parent / "primary.jsonl"
+    target.write_text(
+        json.dumps(
+            _envelope("env-target").model_dump(mode="json"),
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    journal = PrimaryStateJournal(path)
+    original_reject = module._reject_symlink_components
+    swapped = False
+
+    def swap_ancestor_after_check(checked_path: Path) -> None:
+        nonlocal swapped
+        original_reject(checked_path)
+        if Path(checked_path) == path and not swapped:
+            swapped = True
+            path.unlink()
+            parent.rmdir()
+            ancestor.rmdir()
+            ancestor.symlink_to(linked_ancestor, target_is_directory=True)
+
+    monkeypatch.setattr(module, "_reject_symlink_components", swap_ancestor_after_check)
+
+    with pytest.raises(PrimaryStateJournalPathError):
+        journal.read_all()
+
+
+def test_append_rejects_intermediate_parent_symlink_swap_after_final_safety_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import patch_loop.primary_state_journal as module
+
+    ancestor = tmp_path / "safe-ancestor"
+    parent = ancestor / "journal-parent"
+    parent.mkdir(parents=True)
+    path = parent / "primary.jsonl"
+    journal = PrimaryStateJournal(path)
+    linked_ancestor = tmp_path / "linked-ancestor"
+    linked_parent = linked_ancestor / "journal-parent"
+    linked_parent.mkdir(parents=True)
+    target = linked_parent / "primary.jsonl"
+    target.write_text("sentinel\n", encoding="utf-8")
+    original_reject = module._reject_symlink_components
+    path_checks = 0
+
+    def swap_ancestor_after_second_check(checked_path: Path) -> None:
+        nonlocal path_checks
+        original_reject(checked_path)
+        if Path(checked_path) == path:
+            path_checks += 1
+        if path_checks == 2 and ancestor.exists() and not ancestor.is_symlink():
+            parent.rmdir()
+            ancestor.rmdir()
+            ancestor.symlink_to(linked_ancestor, target_is_directory=True)
+
+    monkeypatch.setattr(module, "_reject_symlink_components", swap_ancestor_after_second_check)
+
+    with pytest.raises(PrimaryStateJournalPathError):
+        journal.append(_envelope("env-intermediate-parent-race"))
+
+    assert target.read_text(encoding="utf-8") == "sentinel\n"
+
+
 def test_append_writes_one_canonical_json_line_per_record(tmp_path: Path) -> None:
     path = tmp_path / "primary.jsonl"
     envelope = _envelope("env-1")
