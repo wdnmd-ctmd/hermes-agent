@@ -3296,15 +3296,27 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
 
 
 def _is_public_bind() -> bool:
-    """True when bound to all-interfaces (operator used --insecure)."""
-    return getattr(app.state, "bound_host", "") in {"0.0.0.0", "::"}
+    """True when the dashboard is intentionally network-reachable.
+
+    ``hermes dashboard`` refuses non-loopback binds unless the operator passes
+    ``--insecure``.  That includes both all-interface binds (``0.0.0.0``/``::``)
+    and explicit LAN/Tailscale binds (for example ``100.x.y.z``).  The WebSocket
+    PTY endpoints still require the dashboard session token, so once the server
+    is deliberately bound off-loopback, non-loopback WebSocket clients must be
+    allowed as well.  Otherwise ``/api/pty`` closes before accept and the browser
+    can only render the generic ``[session ended]`` banner.
+    """
+    return bool(getattr(app.state, "allow_public", False)) or getattr(
+        app.state, "bound_host", ""
+    ) in {"0.0.0.0", "::"}
 
 
 def _ws_client_is_allowed(ws: "WebSocket") -> bool:
     """Check if the WebSocket client IP is acceptable.
 
-    Allows loopback always; allows any IP when bound to all-interfaces
-    (--insecure mode, guarded by session token auth).
+    Allows loopback always; allows any IP when the dashboard is deliberately
+    bound to a non-loopback interface (--insecure mode, guarded by session
+    token auth).
     """
     if _is_public_bind():
         return True
@@ -4547,6 +4559,7 @@ def start_server(
     # PTY child uses to publish events to the dashboard sidebar.
     app.state.bound_host = host
     app.state.bound_port = port
+    app.state.allow_public = allow_public
 
     if open_browser:
         import webbrowser
