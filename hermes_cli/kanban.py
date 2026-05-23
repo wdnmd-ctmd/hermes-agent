@@ -370,6 +370,255 @@ def build_parser(parent_subparsers: argparse._SubParsersAction) -> argparse.Argu
     p_swarm.add_argument("--idempotency-key", default=None, help="Dedup key for the root card")
     p_swarm.add_argument("--json", action="store_true", help="Emit JSON output")
 
+    # --- stxp-contract ---
+    p_stxp = sub.add_parser(
+        "stxp-contract",
+        help="Print the SitioExpress global execution OS contract and safe swarm dry-run",
+    )
+    p_stxp.add_argument(
+        "--workflow-state",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Live Linear workflow state name to evaluate (repeatable)",
+    )
+    p_stxp.add_argument(
+        "--label",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Live Linear label name to evaluate (repeatable)",
+    )
+    p_stxp.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # --- stxp-dry-run ---
+    p_stxp_dry = sub.add_parser(
+        "stxp-dry-run",
+        help="Classify STXP issues and print a safe dispatcher dry-run from JSON snapshots",
+    )
+    p_stxp_dry.add_argument(
+        "--projects-json",
+        required=True,
+        help="Path to JSON containing a Linear projects list or {'projects': [...]}",
+    )
+    p_stxp_dry.add_argument(
+        "--issues-json",
+        required=True,
+        help="Path to JSON containing a Linear issues list or {'issues': [...]}",
+    )
+    p_stxp_dry.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # --- stxp-evidence-plan ---
+    p_stxp_evidence = sub.add_parser(
+        "stxp-evidence-plan",
+        help="Render an idempotent STXP evidence comment and safe transition plan",
+    )
+    p_stxp_evidence.add_argument("--issue-id", required=True, help="Linear issue identifier, e.g. STXP-399")
+    p_stxp_evidence.add_argument("--runner", default="stxp-codex-builder", help="Runner/profile name")
+    p_stxp_evidence.add_argument("--role-label", default="bot:codex-builder", help="Linear bot label")
+    p_stxp_evidence.add_argument("--current-state", required=True, help="Current Linear state name")
+    p_stxp_evidence.add_argument(
+        "--event",
+        choices=["start", "end"],
+        default="end",
+        help="Evidence event to render",
+    )
+    p_stxp_evidence.add_argument(
+        "--result",
+        choices=["ready_for_review", "blocked", "failed", "no_op", "needs_human_decision"],
+        default="ready_for_review",
+        help="Dispatch end result",
+    )
+    p_stxp_evidence.add_argument("--label", action="append", default=[], help="Existing Linear label")
+    p_stxp_evidence.add_argument("--reason", default="", help="Why this runner/result applies")
+    p_stxp_evidence.add_argument("--branch-worktree", default="none", help="Branch/worktree receipt")
+    p_stxp_evidence.add_argument("--changed", action="append", default=[], help="Changed file/artifact")
+    p_stxp_evidence.add_argument("--check", action="append", default=[], help="Test/build/check receipt")
+    p_stxp_evidence.add_argument("--artifact", action="append", default=[], help="Screenshot/artifact link")
+    p_stxp_evidence.add_argument("--human-ask", default=None, help="Concrete human ask if needed")
+    p_stxp_evidence.add_argument(
+        "--blocked-state-unsupported",
+        action="store_true",
+        help="Plan fallback labels instead of the Blocked state",
+    )
+    p_stxp_evidence.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # --- stxp-review-plan ---
+    p_stxp_review = sub.add_parser(
+        "stxp-review-plan",
+        help="Plan the STXP reviewer gate and Done approval decision",
+    )
+    p_stxp_review.add_argument("--issue-id", required=True)
+    p_stxp_review.add_argument("--implementer", required=True)
+    p_stxp_review.add_argument("--reviewer", required=True)
+    p_stxp_review.add_argument(
+        "--decision",
+        choices=["approve", "request_changes", "block", "cancel", "human_required"],
+        required=True,
+    )
+    p_stxp_review.add_argument("--risk-label", action="append", default=[])
+    p_stxp_review.add_argument("--evidence-found", action="store_true")
+    p_stxp_review.add_argument("--independent-verification", action="store_true")
+    p_stxp_review.add_argument("--risk-acknowledged", action="store_true")
+    p_stxp_review.add_argument("--human-approved", action="store_true")
+    p_stxp_review.add_argument("--scorecard", action="append", default=[])
+    p_stxp_review.add_argument("--blocking-item", action="append", default=[])
+    p_stxp_review.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # --- stxp-review-scan ---
+    p_stxp_review_scan = sub.add_parser(
+        "stxp-review-scan",
+        help="Scan a STXP dispatcher report for reviewer-gate work",
+    )
+    p_stxp_review_scan.add_argument("--report-json", required=True)
+    p_stxp_review_scan.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # --- stxp-digest-plan ---
+    p_stxp_digest = sub.add_parser(
+        "stxp-digest-plan",
+        help="Plan STXP Slack digest/escalations from a dispatcher dry-run report",
+    )
+    p_stxp_digest.add_argument("--report-json", required=True)
+    p_stxp_digest.add_argument("--channel", default="#sitioexpress-agent-ops")
+    p_stxp_digest.add_argument("--channel-prefix", default="stxp")
+    p_stxp_digest.add_argument("--linear-evidence-committed", action="store_true")
+    p_stxp_digest.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # --- stxp-scheduler-tick ---
+    p_stxp_scheduler = sub.add_parser(
+        "stxp-scheduler-tick",
+        help="Run one bounded STXP scheduler/reporting tick from a dry-run report",
+    )
+    p_stxp_scheduler.add_argument("--report-json", required=True)
+    p_stxp_scheduler.add_argument("--channel", default="#sitioexpress-agent-ops")
+    p_stxp_scheduler.add_argument("--channel-prefix", default="stxp")
+    p_stxp_scheduler.add_argument("--linear-evidence-committed", action="store_true")
+    p_stxp_scheduler.add_argument(
+        "--deliver-slack",
+        action="store_true",
+        help="Attempt Slack delivery if the webhook env var is set",
+    )
+    p_stxp_scheduler.add_argument(
+        "--slack-webhook-env",
+        default="STXP_SLACK_WEBHOOK_URL",
+        help="Environment variable containing the Slack incoming webhook URL",
+    )
+    p_stxp_scheduler.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # --- stxp-activation-plan ---
+    p_stxp_activation = sub.add_parser(
+        "stxp-activation-plan",
+        help="Evaluate the gated activation plan for STXP global live dispatch",
+    )
+    p_stxp_activation.add_argument("--report-json", default=None)
+    p_stxp_activation.add_argument("--human-approved", action="store_true")
+    p_stxp_activation.add_argument("--reviewer-accepted-controlled-pilot", action="store_true")
+    p_stxp_activation.add_argument("--linear-evidence-reliable", action="store_true")
+    p_stxp_activation.add_argument("--global-dispatch-enabled", action="store_true")
+    p_stxp_activation.add_argument("--allow-live-dispatch", action="store_true")
+    p_stxp_activation.add_argument("--cron-enabled", action="store_true")
+    p_stxp_activation.add_argument("--slack-webhook-configured", action="store_true")
+    p_stxp_activation.add_argument("--linear-only-reporting-approved", action="store_true")
+    p_stxp_activation.add_argument("--max-concurrent-workers", type=int, default=0)
+    p_stxp_activation.add_argument("--daily-budget-usd", type=float, default=None)
+    p_stxp_activation.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # --- stxp-activation-request ---
+    p_stxp_activation_request = sub.add_parser(
+        "stxp-activation-request",
+        help="Render the human approval packet for STXP global live activation",
+    )
+    p_stxp_activation_request.add_argument("--report-json", default=None)
+    p_stxp_activation_request.add_argument("--human-approved", action="store_true")
+    p_stxp_activation_request.add_argument("--reviewer-accepted-controlled-pilot", action="store_true")
+    p_stxp_activation_request.add_argument("--linear-evidence-reliable", action="store_true")
+    p_stxp_activation_request.add_argument("--global-dispatch-enabled", action="store_true")
+    p_stxp_activation_request.add_argument("--allow-live-dispatch", action="store_true")
+    p_stxp_activation_request.add_argument("--cron-enabled", action="store_true")
+    p_stxp_activation_request.add_argument("--slack-webhook-configured", action="store_true")
+    p_stxp_activation_request.add_argument("--linear-only-reporting-approved", action="store_true")
+    p_stxp_activation_request.add_argument("--max-concurrent-workers", type=int, default=0)
+    p_stxp_activation_request.add_argument("--daily-budget-usd", type=float, default=None)
+    p_stxp_activation_request.add_argument("--master-issue", default="STXP-304")
+    p_stxp_activation_request.add_argument("--blocker-issue", default="STXP-415")
+    p_stxp_activation_request.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # --- stxp-cron-install-plan ---
+    p_stxp_cron = sub.add_parser(
+        "stxp-cron-install-plan",
+        help="Plan or apply the gated Hermes cron bridge for STXP global execution",
+    )
+    p_stxp_cron.add_argument("--report-json", default=None)
+    p_stxp_cron.add_argument("--human-approved", action="store_true")
+    p_stxp_cron.add_argument("--reviewer-accepted-controlled-pilot", action="store_true")
+    p_stxp_cron.add_argument("--linear-evidence-reliable", action="store_true")
+    p_stxp_cron.add_argument("--global-dispatch-enabled", action="store_true")
+    p_stxp_cron.add_argument("--allow-live-dispatch", action="store_true")
+    p_stxp_cron.add_argument("--cron-enabled", action="store_true")
+    p_stxp_cron.add_argument("--slack-webhook-configured", action="store_true")
+    p_stxp_cron.add_argument("--linear-only-reporting-approved", action="store_true")
+    p_stxp_cron.add_argument("--max-concurrent-workers", type=int, default=0)
+    p_stxp_cron.add_argument("--daily-budget-usd", type=float, default=None)
+    p_stxp_cron.add_argument("--scripts-dir", default=None)
+    p_stxp_cron.add_argument(
+        "--apply-scripts",
+        action="store_true",
+        help="Write wrapper scripts under --scripts-dir",
+    )
+    p_stxp_cron.add_argument(
+        "--apply-cron",
+        action="store_true",
+        help="Create/update Hermes cron jobs only if activation gate is allowed",
+    )
+    p_stxp_cron.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # --- stxp-completion-audit ---
+    p_stxp_completion = sub.add_parser(
+        "stxp-completion-audit",
+        help="Audit STXP execution OS completion evidence requirement by requirement",
+    )
+    p_stxp_completion.add_argument("--report-json", required=True)
+    p_stxp_completion.add_argument("--bootstrap-json", required=True)
+    p_stxp_completion.add_argument("--readiness-json", required=True)
+    p_stxp_completion.add_argument("--runner-json", required=True)
+    p_stxp_completion.add_argument("--scheduler-json", required=True)
+    p_stxp_completion.add_argument("--cron-install-json", required=True)
+    p_stxp_completion.add_argument("--phase-evidence-issue", action="append", default=[])
+    p_stxp_completion.add_argument("--human-approved", action="store_true")
+    p_stxp_completion.add_argument("--reviewer-accepted-controlled-pilot", action="store_true")
+    p_stxp_completion.add_argument("--linear-evidence-reliable", action="store_true")
+    p_stxp_completion.add_argument("--global-dispatch-enabled", action="store_true")
+    p_stxp_completion.add_argument("--allow-live-dispatch", action="store_true")
+    p_stxp_completion.add_argument("--cron-enabled", action="store_true")
+    p_stxp_completion.add_argument("--slack-webhook-configured", action="store_true")
+    p_stxp_completion.add_argument("--linear-only-reporting-approved", action="store_true")
+    p_stxp_completion.add_argument("--max-concurrent-workers", type=int, default=0)
+    p_stxp_completion.add_argument("--daily-budget-usd", type=float, default=None)
+    p_stxp_completion.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # --- stxp-metrics-plan ---
+    p_stxp_metrics = sub.add_parser(
+        "stxp-metrics-plan",
+        help="Compute STXP autonomy metrics and rollout phase from a dry-run report",
+    )
+    p_stxp_metrics.add_argument("--report-json", required=True)
+    p_stxp_metrics.add_argument("--global-dispatch-enabled", action="store_true")
+    p_stxp_metrics.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # --- stxp-runner-plan ---
+    p_stxp_runner = sub.add_parser(
+        "stxp-runner-plan",
+        help="Plan a safe STXP runner adapter with sandbox/git discipline",
+    )
+    p_stxp_runner.add_argument("--issue-id", required=True)
+    p_stxp_runner.add_argument("--title", required=True)
+    p_stxp_runner.add_argument("--runner-profile", required=True)
+    p_stxp_runner.add_argument("--project-policy", default="enabled")
+    p_stxp_runner.add_argument("--repo-path", action="append", default=[])
+    p_stxp_runner.add_argument("--risk-label", action="append", default=[])
+    p_stxp_runner.add_argument("--dirty-worktree", action="store_true")
+    p_stxp_runner.add_argument("--json", action="store_true", help="Emit JSON output")
+
     # --- list ---
     p_list = sub.add_parser("list", aliases=["ls"], help="List tasks")
     p_list.add_argument("--mine", action="store_true",
@@ -882,6 +1131,19 @@ def kanban_command(args: argparse.Namespace) -> int:
         "init":     _cmd_init,
         "create":   _cmd_create,
         "swarm":    _cmd_swarm,
+        "stxp-contract": _cmd_stxp_contract,
+        "stxp-dry-run": _cmd_stxp_dry_run,
+        "stxp-evidence-plan": _cmd_stxp_evidence_plan,
+        "stxp-review-plan": _cmd_stxp_review_plan,
+        "stxp-review-scan": _cmd_stxp_review_scan,
+        "stxp-digest-plan": _cmd_stxp_digest_plan,
+        "stxp-scheduler-tick": _cmd_stxp_scheduler_tick,
+        "stxp-activation-plan": _cmd_stxp_activation_plan,
+        "stxp-activation-request": _cmd_stxp_activation_request,
+        "stxp-cron-install-plan": _cmd_stxp_cron_install_plan,
+        "stxp-completion-audit": _cmd_stxp_completion_audit,
+        "stxp-metrics-plan": _cmd_stxp_metrics_plan,
+        "stxp-runner-plan": _cmd_stxp_runner_plan,
         "list":     _cmd_list,
         "ls":       _cmd_list,
         "show":     _cmd_show,
@@ -1354,6 +1616,440 @@ def _cmd_swarm(args: argparse.Namespace) -> int:
         print("Workers: " + ", ".join(created.worker_ids))
         print(f"Verifier: {created.verifier_id}")
         print(f"Synthesizer: {created.synthesizer_id}")
+    return 0
+
+
+def _cmd_stxp_contract(args: argparse.Namespace) -> int:
+    from hermes_cli import stxp_execution_os as stxp
+
+    workflow_states = args.workflow_state or stxp.CURRENT_VERIFIED_WORKFLOW_STATES
+    labels = args.label or stxp.CURRENT_VERIFIED_CORE_LABELS
+    report = stxp.evaluate_workspace_contract(
+        workflow_states=workflow_states,
+        labels=labels,
+    )
+    report["input_source"] = "cli" if (args.workflow_state or args.label) else "verified_snapshot"
+    report["swarm"] = {
+        "dry_run_only": True,
+        "goal": stxp.DEFAULT_SWARM_GOAL,
+        "worker_args": stxp.recommended_swarm_worker_args(),
+        "command": stxp.recommended_swarm_command(),
+    }
+
+    if getattr(args, "json", False):
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0
+
+    print("STXP global execution OS contract")
+    print(f"Team: {report['team']} ({report['team_name']})")
+    print(f"Master issue: {report['master_issue']}")
+    print(f"Master document slug: {report['master_document_slug']}")
+    print(f"Input source: {report['input_source']}")
+    print(f"Blocked state present: {str(report['blocked_state_present']).lower()}")
+    print(f"Blocked fallback ready: {str(report['blocked_fallback_ready']).lower()}")
+    if report["missing_blocked_fallback_labels"]:
+        print("Missing blocked fallback labels: " + ", ".join(report["missing_blocked_fallback_labels"]))
+    if report["missing_states"]:
+        print("Missing workflow states: " + ", ".join(report["missing_states"]))
+    if report["missing_labels"]:
+        print(f"Missing labels: {len(report['missing_labels'])}")
+    print("Safe policy: dry-run-only, global dispatch off, reviewer gate required")
+    print("Recommended dry-run swarm command:")
+    print(report["swarm"]["command"])
+    return 0
+
+
+def _load_json_file(path: str) -> Any:
+    try:
+        with Path(path).expanduser().open("r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except OSError as exc:
+        raise ValueError(f"could not read {path!r}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid JSON in {path!r}: {exc}") from exc
+
+
+def _cmd_stxp_dry_run(args: argparse.Namespace) -> int:
+    from hermes_cli import stxp_dispatch
+
+    project_payload = _load_json_file(args.projects_json)
+    issue_payload = _load_json_file(args.issues_json)
+    projects = stxp_dispatch.normalize_linear_connection_payload(project_payload, "projects")
+    issues = stxp_dispatch.normalize_linear_connection_payload(issue_payload, "issues")
+    if not projects:
+        print("stxp-dry-run: no projects found in --projects-json", file=sys.stderr)
+        return 2
+    if not issues:
+        print("stxp-dry-run: no issues found in --issues-json", file=sys.stderr)
+        return 2
+
+    report = stxp_dispatch.dry_run_dispatch(projects=projects, issues=issues).as_dict()
+    if getattr(args, "json", False):
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0
+
+    print("STXP dispatcher dry-run")
+    print(f"Projects routed: {len(report['projects'])}")
+    print(f"Issues classified: {len(report['issues'])}")
+    print(f"Dispatch queue: {len(report['queue'])}")
+    print(f"Refused/blocked: {len(report['refused'])}")
+    if report["queue"]:
+        print("\nQueue:")
+        for item in report["queue"]:
+            print(
+                f"- {item['issue_id']} [{item['readiness_label']}] "
+                f"{item['runner_profile']} score={item['priority_score']} - {item['title']}"
+            )
+    if report["refused"]:
+        print("\nRefused:")
+        for item in report["refused"][:20]:
+            reason = "; ".join(item["reasons"])
+            print(f"- {item['issue_id']} [{item['readiness_label']}] {reason}")
+    return 0
+
+
+def _cmd_stxp_evidence_plan(args: argparse.Namespace) -> int:
+    from hermes_cli import stxp_evidence
+
+    evidence = stxp_evidence.DispatchRunEvidence(
+        issue_id=args.issue_id,
+        runner=args.runner,
+        role_label=args.role_label,
+        result=args.result,
+        reason=args.reason,
+        branch_worktree=args.branch_worktree,
+        files_changed=tuple(args.changed),
+        commands_tests=tuple(args.check),
+        artifacts=tuple(args.artifact),
+        human_ask=args.human_ask,
+    )
+    if args.event == "start":
+        plan = stxp_evidence.plan_dispatch_start(args.current_state, labels=args.label)
+        comment = stxp_evidence.render_dispatch_start(evidence, plan) if plan.comment_required and plan.allowed else None
+    else:
+        plan = stxp_evidence.plan_dispatch_end(
+            args.current_state,
+            args.result,
+            labels=args.label,
+            blocked_state_supported=not args.blocked_state_unsupported,
+        )
+        comment = stxp_evidence.render_dispatch_end(evidence, plan) if plan.comment_required and plan.allowed else None
+
+    output = {"plan": plan.as_dict(), "comment": comment}
+    if plan.comment_required and plan.allowed and args.event == "end" and args.result in {"blocked", "needs_human_decision"}:
+        output["blocker_comment"] = stxp_evidence.render_blocker(evidence, plan)
+    if plan.comment_required and plan.allowed and args.event == "end" and args.result == "ready_for_review":
+        output["developer_handoff"] = stxp_evidence.render_developer_handoff(
+            issue_id=args.issue_id,
+            changed=args.changed,
+            checks=args.check,
+            verification=args.artifact,
+        )
+
+    if getattr(args, "json", False):
+        print(json.dumps(output, indent=2, ensure_ascii=False))
+    elif comment:
+        print(comment)
+        for extra_key in ("blocker_comment", "developer_handoff"):
+            extra = output.get(extra_key)
+            if extra:
+                print()
+                print(extra)
+    return 0
+
+
+def _cmd_stxp_review_plan(args: argparse.Namespace) -> int:
+    from hermes_cli import stxp_review
+
+    comments = [stxp_review.evidence_marker(args.issue_id)] if args.evidence_found else []
+    plan = stxp_review.plan_review_gate(
+        issue_id=args.issue_id,
+        implementer=args.implementer,
+        reviewer=args.reviewer,
+        decision=args.decision,
+        risk_labels=args.risk_label,
+        comments=comments,
+        independent_verification=args.independent_verification,
+        risk_acknowledged=args.risk_acknowledged,
+        human_approved=args.human_approved,
+    )
+    if plan.done_allowed:
+        comment = stxp_review.render_review_approval(
+            plan,
+            reviewer=args.reviewer,
+            scorecard=args.scorecard or ["AC: pass + evidence checked"],
+        )
+    else:
+        comment = stxp_review.render_review_rejection(
+            plan,
+            reviewer=args.reviewer,
+            blocking_items=args.blocking_item,
+        )
+
+    output = {"plan": plan.as_dict(), "comment": comment}
+    if getattr(args, "json", False):
+        print(json.dumps(output, indent=2, ensure_ascii=False))
+    else:
+        print(comment)
+    return 0
+
+
+def _cmd_stxp_review_scan(args: argparse.Namespace) -> int:
+    from hermes_cli import stxp_review
+
+    report = _load_json_file(args.report_json)
+    queue = stxp_review.scan_review_queue(report)
+    output = {
+        "review_queue": queue,
+        "review_queue_total": len(queue),
+    }
+    if getattr(args, "json", False):
+        print(json.dumps(output, indent=2, ensure_ascii=False))
+    else:
+        print(f"Review queue: {len(queue)}")
+        for item in queue[:20]:
+            print(f"- {item['issue_id']} score={item['priority_score']} - {item['title']}")
+    return 0
+
+
+def _cmd_stxp_digest_plan(args: argparse.Namespace) -> int:
+    from hermes_cli import stxp_reporting
+
+    report = _load_json_file(args.report_json)
+    plan = stxp_reporting.plan_slack_digest(
+        report,
+        linear_evidence_committed=args.linear_evidence_committed,
+        channel=args.channel,
+        channel_prefix=args.channel_prefix,
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(plan.as_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(f"Channel: {plan.channel}")
+        print(f"Delivery allowed: {str(plan.delivery_allowed).lower()} ({plan.reason})")
+        print(f"Queued: {plan.summary['queued']} Refused: {plan.summary['refused']}")
+        if plan.escalations:
+            print("Escalations:")
+            for item in plan.escalations[:10]:
+                print(f"- {item}")
+    return 0
+
+
+def _cmd_stxp_scheduler_tick(args: argparse.Namespace) -> int:
+    from hermes_cli import stxp_reporting
+
+    report = _load_json_file(args.report_json)
+    webhook_url = None
+    if args.deliver_slack:
+        webhook_url = os.environ.get(args.slack_webhook_env)
+    tick = stxp_reporting.run_scheduler_tick(
+        report,
+        linear_evidence_committed=args.linear_evidence_committed,
+        channel=args.channel,
+        channel_prefix=args.channel_prefix,
+        webhook_url=webhook_url,
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(tick.as_dict(), indent=2, ensure_ascii=False))
+    else:
+        print("Actions: " + ", ".join(tick.actions))
+        print(f"Review queue: {len(tick.review_queue)}")
+        print(f"Slack delivery: {tick.delivery['reason']}")
+    return 0
+
+
+def _cmd_stxp_activation_plan(args: argparse.Namespace) -> int:
+    from hermes_cli import stxp_activation
+
+    report = _load_json_file(args.report_json) if args.report_json else None
+    config = stxp_activation.ActivationConfig(
+        human_approved=args.human_approved,
+        reviewer_accepted_controlled_pilot=args.reviewer_accepted_controlled_pilot,
+        linear_evidence_reliable=args.linear_evidence_reliable,
+        global_dispatch_enabled=args.global_dispatch_enabled,
+        dry_run_only=not args.allow_live_dispatch,
+        cron_enabled=args.cron_enabled,
+        slack_webhook_configured=args.slack_webhook_configured,
+        linear_only_reporting_approved=args.linear_only_reporting_approved,
+        max_concurrent_workers=args.max_concurrent_workers,
+        daily_budget_usd=args.daily_budget_usd,
+    )
+    plan = stxp_activation.plan_activation(config, report=report)
+    if getattr(args, "json", False):
+        print(json.dumps(plan.as_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(f"Phase: {plan.phase}")
+        print(f"Allowed: {str(plan.allowed).lower()}")
+        if plan.blockers:
+            print("Blockers:")
+            for blocker in plan.blockers:
+                print(f"- {blocker}")
+        if plan.required_human_actions:
+            print("Required human actions:")
+            for action in plan.required_human_actions:
+                print(f"- {action}")
+    return 0
+
+
+def _cmd_stxp_activation_request(args: argparse.Namespace) -> int:
+    from hermes_cli import stxp_activation
+
+    report = _load_json_file(args.report_json) if args.report_json else None
+    config = stxp_activation.ActivationConfig(
+        human_approved=args.human_approved,
+        reviewer_accepted_controlled_pilot=args.reviewer_accepted_controlled_pilot,
+        linear_evidence_reliable=args.linear_evidence_reliable,
+        global_dispatch_enabled=args.global_dispatch_enabled,
+        dry_run_only=not args.allow_live_dispatch,
+        cron_enabled=args.cron_enabled,
+        slack_webhook_configured=args.slack_webhook_configured,
+        linear_only_reporting_approved=args.linear_only_reporting_approved,
+        max_concurrent_workers=args.max_concurrent_workers,
+        daily_budget_usd=args.daily_budget_usd,
+    )
+    request = stxp_activation.build_activation_request(
+        config,
+        report=report,
+        master_issue=args.master_issue,
+        blocker_issue=args.blocker_issue,
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(request.as_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(stxp_activation.render_activation_request_markdown(request), end="")
+    return 0
+
+
+def _cmd_stxp_cron_install_plan(args: argparse.Namespace) -> int:
+    from cron.jobs import list_jobs
+    from hermes_cli import stxp_activation, stxp_cron_install
+
+    report = _load_json_file(args.report_json) if args.report_json else None
+    plan = stxp_cron_install.build_cron_install_plan(
+        stxp_activation.ActivationConfig(
+            human_approved=args.human_approved,
+            reviewer_accepted_controlled_pilot=args.reviewer_accepted_controlled_pilot,
+            linear_evidence_reliable=args.linear_evidence_reliable,
+            global_dispatch_enabled=args.global_dispatch_enabled,
+            dry_run_only=not args.allow_live_dispatch,
+            cron_enabled=args.cron_enabled,
+            slack_webhook_configured=args.slack_webhook_configured,
+            linear_only_reporting_approved=args.linear_only_reporting_approved,
+            max_concurrent_workers=args.max_concurrent_workers,
+            daily_budget_usd=args.daily_budget_usd,
+        ),
+        report=report,
+        current_jobs=list_jobs(include_disabled=True),
+        scripts_dir=Path(args.scripts_dir) if args.scripts_dir else None,
+    )
+    output: dict[str, Any] = {"plan": plan.as_dict()}
+    if args.apply_scripts or args.apply_cron:
+        output["apply"] = stxp_cron_install.apply_cron_install_plan(
+            plan,
+            apply_scripts=args.apply_scripts,
+            apply_cron=args.apply_cron,
+        ).as_dict()
+
+    if getattr(args, "json", False):
+        print(json.dumps(output, indent=2, ensure_ascii=False))
+    else:
+        print(f"Activation phase: {plan.activation_phase}")
+        print(f"Cron apply allowed: {str(plan.apply_cron_allowed).lower()}")
+        if plan.blockers:
+            print("Blockers:")
+            for blocker in plan.blockers:
+                print(f"- {blocker}")
+        print("Actions: " + ", ".join(f"{key}={value}" for key, value in sorted(plan.counts.items())))
+        if output.get("apply"):
+            apply = output["apply"]
+            if apply["refused"]:
+                print("Refused:")
+                for refusal in apply["refused"]:
+                    print(f"- {refusal}")
+            print(f"Scripts written: {len(apply['scripts_written'])}")
+            print(f"Jobs created: {len(apply['jobs_created'])}")
+            print(f"Jobs updated: {len(apply['jobs_updated'])}")
+    return 0
+
+
+def _cmd_stxp_completion_audit(args: argparse.Namespace) -> int:
+    from hermes_cli import stxp_activation, stxp_completion_audit
+
+    audit = stxp_completion_audit.audit_completion(
+        report=_load_json_file(args.report_json),
+        bootstrap=_load_json_file(args.bootstrap_json),
+        readiness_receipt=_load_json_file(args.readiness_json),
+        runner_receipt=_load_json_file(args.runner_json),
+        scheduler_receipt=_load_json_file(args.scheduler_json),
+        cron_install_receipt=_load_json_file(args.cron_install_json),
+        activation_config=stxp_activation.ActivationConfig(
+            human_approved=args.human_approved,
+            reviewer_accepted_controlled_pilot=args.reviewer_accepted_controlled_pilot,
+            linear_evidence_reliable=args.linear_evidence_reliable,
+            global_dispatch_enabled=args.global_dispatch_enabled,
+            dry_run_only=not args.allow_live_dispatch,
+            cron_enabled=args.cron_enabled,
+            slack_webhook_configured=args.slack_webhook_configured,
+            linear_only_reporting_approved=args.linear_only_reporting_approved,
+            max_concurrent_workers=args.max_concurrent_workers,
+            daily_budget_usd=args.daily_budget_usd,
+        ),
+        phase_evidence_issues=args.phase_evidence_issue,
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(audit.as_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(f"Outcome: {audit.outcome}")
+        print(
+            "Summary: "
+            + ", ".join(f"{key}={value}" for key, value in sorted(audit.summary.items()))
+        )
+        for item in audit.items:
+            print(f"- {item['key']}: {item['status']}")
+    return 0
+
+
+def _cmd_stxp_metrics_plan(args: argparse.Namespace) -> int:
+    from hermes_cli import stxp_metrics
+
+    report = _load_json_file(args.report_json)
+    plan = stxp_metrics.plan_rollout(
+        report,
+        global_dispatch_enabled=args.global_dispatch_enabled,
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(plan.as_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(f"Rollout phase: {plan.phase}")
+        print(f"Projects: {plan.metrics['projects_total']} Issues: {plan.metrics['issues_total']}")
+        print(f"Queue: {plan.metrics['queue_total']} Refused: {plan.metrics['refused_total']}")
+        if plan.reasons:
+            print("Reasons:")
+            for reason in plan.reasons:
+                print(f"- {reason}")
+    return 0
+
+
+def _cmd_stxp_runner_plan(args: argparse.Namespace) -> int:
+    from hermes_cli import stxp_runners
+
+    plan = stxp_runners.build_runner_plan(
+        issue_id=args.issue_id,
+        title=args.title,
+        runner_profile=args.runner_profile,
+        project_policy=args.project_policy,
+        repo_paths=args.repo_path,
+        risk_labels=args.risk_label,
+        dirty_worktree=args.dirty_worktree,
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(plan.as_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(f"Allowed: {str(plan.allowed).lower()}")
+        if plan.command:
+            print(plan.command)
+        for stop in plan.stop_conditions:
+            print(f"- {stop}")
     return 0
 
 
