@@ -2514,6 +2514,14 @@ OPTIONAL_ENV_VARS = {
         "password": True,
         "category": "messaging",
     },
+    "STXP_SLACK_WEBHOOK_URL": {
+        "description": "SitioExpress agent operations Slack incoming webhook URL for STXP digests",
+        "prompt": "STXP Slack webhook URL",
+        "url": "https://api.slack.com/messaging/webhooks",
+        "password": True,
+        "category": "messaging",
+        "advanced": True,
+    },
     "MATTERMOST_URL": {
         "description": "Mattermost server URL (e.g. https://mm.example.com)",
         "prompt": "Mattermost server URL",
