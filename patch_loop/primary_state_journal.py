@@ -77,9 +77,11 @@ def _validate_path(path: str | Path | None) -> Path:
     if isinstance(path, str) and not path.strip():
         raise PrimaryStateJournalPathError("primary state journal path must be non-empty")
 
-    journal_path = Path(path).expanduser()
-    if not journal_path.is_absolute():
+    raw_path = Path(path)
+    if not raw_path.is_absolute():
         raise PrimaryStateJournalPathError("primary state journal path must be absolute")
+
+    journal_path = raw_path.expanduser()
     if any(part in {".", ".."} for part in journal_path.parts):
         raise PrimaryStateJournalPathError(
             "primary state journal path must not contain traversal segments"

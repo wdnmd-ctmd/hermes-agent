@@ -43,6 +43,9 @@ def test_constructor_requires_explicit_non_empty_path() -> None:
         PrimaryStateJournal("relative-primary.jsonl")
 
     with pytest.raises(PrimaryStateJournalPathError):
+        PrimaryStateJournal("~/primary.jsonl")
+
+    with pytest.raises(PrimaryStateJournalPathError):
         PrimaryStateJournal(Path("/tmp") / ".." / "primary.jsonl")
 
 
