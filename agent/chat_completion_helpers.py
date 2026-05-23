@@ -724,9 +724,16 @@ def try_activate_fallback(agent, reason: "FailoverReason | None" = None) -> bool
     current_model = (getattr(agent, "model", "") or "").strip()
     current_base_url = str(getattr(agent, "base_url", "") or "").rstrip("/").lower()
     fb_base_url_for_dedup = (fb.get("base_url") or "").strip().rstrip("/").lower()
-    if fb_provider == current_provider and fb_model == current_model:
+    # Only skip if ALL three match — same provider, model, AND base_url.
+    # For custom providers, the same model can run on different backends
+    # (different IPs/ports) and should NOT be skipped.
+    if (
+        fb_provider == current_provider
+        and fb_model == current_model
+        and fb_base_url_for_dedup == current_base_url
+    ):
         logging.warning(
-            "Fallback skip: chain entry %s/%s matches current provider/model",
+            "Fallback skip: chain entry %s/%s matches current provider/model/base_url",
             fb_provider, fb_model,
         )
         return agent._try_activate_fallback()
@@ -812,7 +819,8 @@ def try_activate_fallback(agent, reason: "FailoverReason | None" = None) -> bool
         # Clear the per-config context_length override so the fallback
         # model's actual context window is resolved instead of inheriting
         # the stale value from the previous model.  See #22387.
-        agent._config_context_length = None
+        fb_context_len = fb.get("context_length")
+        agent._config_context_length = fb_context_len
         agent.model = fb_model
         agent.provider = fb_provider
         agent.base_url = fb_base_url
@@ -820,6 +828,11 @@ def try_activate_fallback(agent, reason: "FailoverReason | None" = None) -> bool
         if hasattr(agent, "_transport_cache"):
             agent._transport_cache.clear()
         agent._fallback_activated = True
+        agent._fallback_activated_at = time.monotonic()
+        # Invalidate any stale health-check success from a prior cycle.
+        # Without this, a second failover would see _primary_healthy == True
+        # and try to restore to the dead primary without re-probing.
+        agent._primary_healthy = False
 
         # Honor per-provider / per-model request_timeout_seconds for the
         # fallback target (same knob the primary client uses).  None = use
